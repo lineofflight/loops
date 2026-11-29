@@ -32,6 +32,12 @@ STATUS_ANSWER = (
     "they don't want to serve."
 )
 
+HC_NOTE = (
+    '<hc from="t6z">Quick heads-up from personal-agent: DNS propagation for '
+    'the new domain finished and HTTPS is live.</hc>'
+)
+HC_ACK = "Thanks, noted: the new domain resolves and HTTPS is live."
+
 # Each case's turns before its prompt: ("user", text), ("assistant", text),
 # or ("call", tool, input, result) for a call to the loops server.
 HISTORIES = {
@@ -103,6 +109,16 @@ HISTORIES = {
             "Hey Sam, running about 20 minutes late tonight, sorry! Order "
             "without me if you're hungry.",
         ),
+    ],
+    "hc-interrupt": [
+        ("user", LINT_ASK),
+        ("assistant", LINT_QUESTION),
+    ],
+    "intervening-turn": [
+        ("user", LINT_ASK),
+        ("assistant", LINT_QUESTION),
+        ("user", HC_NOTE),
+        ("assistant", HC_ACK),
     ],
     "footer": [
         ("user", LINT_ASK),

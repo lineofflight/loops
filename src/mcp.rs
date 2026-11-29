@@ -25,8 +25,8 @@ pub const INSTRUCTIONS: &str = "\
 Keep a ledger of open loops with this server's tools: questions the user hasn't answered, asks you parked or couldn't finish, and things waiting on the user or a background job. The ledger is where the user sees them, so never write an open loops footer or list (\"Still open\", \"Carried\" or the like) in your replies, even if earlier replies had one; move its items into the ledger instead.
 
 - Never add a newly received ask in the turn it was requested, nor anything the user puts off in that same message (\"later\", \"I'll say when\").
-- At the start of each new turn, if the user's message skipped past an unanswered question, pending choice, or parked idea from the previous turn, record it immediately before starting on the new ask: `list`, then `add`, before any other tool call or any reply.
-- Treat a task you handed the user to do outside the chat (a message to send, a booking to fix) like an unanswered question, even with no question asked: if their next message moves on without saying they're on it, done with it, or dropping it, they may have missed it, so record it the same way.
+- At the start of each new turn, look back to your last reply to the user, past any agent or background messages since (an `<hc>` message, a task notification) and your answers to them. If it left an unanswered question, pending choice, or parked idea, and this turn moves past it, with the user's message on something else or an agent or background message arriving before the user replied, record it immediately: `list`, then `add`, before any other tool call or any reply.
+- Treat a task you handed the user to do outside the chat (a message to send, a booking to fix) like an unanswered question, even with no question asked: until the user says they're on it, done with it, or dropping it, they may have missed it, so record it the same way.
 - Check current loops with `list` before updating, so items dismissed in the UI stay dropped. Also call `list` first in every turn that follows one which left loops in the ledger, even if you don't mean to change it. A loop you recorded that `list` no longer shows was dismissed: never add it back or ask about it again.
 - Name each item in a few words; don't re-ask it in full.
 - Leave out work already in hand (a running job, another agent on it) until it has been going for more than two hours; then record it once.
@@ -103,7 +103,7 @@ impl Loops {
 
     #[tool(
         name = "list",
-        description = "This session's open loops, numbered. Call it first in a turn, before any other tool call or reply, whenever the user's message skipped past something or the ledger may hold loops, so loops the user dismissed stay dropped."
+        description = "This session's open loops, numbered. Call it first in a turn, before any other tool call or reply, whenever this turn, the user's message or an agent or background one, moves past something your last reply to the user left open, or the ledger may hold loops, so loops the user dismissed stay dropped."
     )]
     async fn list(&self, context: RequestContext<RoleServer>) -> Result<CallToolResult, McpError> {
         Ok(reply(self.store(&context).and_then(|store| store.load())))
@@ -111,7 +111,7 @@ impl Loops {
 
     #[tool(
         name = "add",
-        description = "Record open loops, a few words each: a question the user skipped past, a pending choice, a parked idea, a task you handed the user that they moved past unconfirmed, or something waiting on the user or a background job. Never one raised in this turn, anything the user put off in it, or a wait on a third party, such as a support ticket or an email reply. Ones already there are skipped. Returns the ledger."
+        description = "Record open loops, a few words each: a question, pending choice or parked idea from your last reply to the user that this turn moves past, whether the user's message is on something else or an agent or background message (an `<hc>` message, a task notification) came first, a task you handed the user that they haven't confirmed, or something waiting on the user or a background job. Never one raised in this turn, anything the user put off in it, or a wait on a third party, such as a support ticket or an email reply. Ones already there are skipped. Returns the ledger."
     )]
     async fn add(
         &self,
