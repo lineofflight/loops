@@ -109,7 +109,9 @@ fn initialize_ships_the_loops_instructions() {
     let instructions = server.info["instructions"].as_str().unwrap();
     for rule in [
         "Never add a newly received ask in the turn it was requested",
-        "At the start of each new turn, if the user's message skipped past an unanswered question, pending choice, or parked idea from the previous turn, record it immediately before starting on the new ask",
+        "At the start of each new turn, look back to your last reply to the user, past any agent or background messages since",
+        "with the user's message on something else or an agent or background message arriving before the user replied, record it immediately: `list`, then `add`, before any other tool call or any reply",
+        "until the user says they're on it, done with it, or dropping it",
         "Check current loops with `list` before updating, so items dismissed in the UI stay dropped",
         "Treat a task you handed the user to do outside the chat",
         "Leave out waits on a third party",
