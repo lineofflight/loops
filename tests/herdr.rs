@@ -190,7 +190,10 @@ fn install_copies_the_mod_and_checks_it() {
         out.contains(r#"herdr-app do mod.open '{"name":"loops"}'"#),
         "{out}"
     );
-    assert!(out.contains("Cmd+Shift+P"), "{out}");
+    assert!(
+        out.contains("Cmd+Shift+P on macOS, Ctrl+Shift+P on Linux"),
+        "{out}"
+    );
 }
 
 #[test]

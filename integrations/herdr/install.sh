@@ -33,4 +33,4 @@ fi
 
 echo "Installed the Loops mod to $home."
 echo "Open it once on each layout you use: herdr-app do mod.open '{\"name\":\"loops\"}'"
-echo "(or Loops in the command palette, Cmd+Shift+P). It comes back with that layout from then on."
+echo "(or Loops in the command palette, Cmd+Shift+P on macOS, Ctrl+Shift+P on Linux). It comes back with that layout from then on."

@@ -68,7 +68,7 @@ pub fn install() -> Result<(), String> {
     say(&format!("Installed the Loops mod to {}.", dir.display()));
     say(r#"Open it once on each layout you use: herdr-app do mod.open '{"name":"loops"}'"#);
     say(
-        "(or Loops in the command palette, Cmd+Shift+P). It comes back with that layout from then on.",
+        "(or Loops in the command palette, Cmd+Shift+P on macOS, Ctrl+Shift+P on Linux). It comes back with that layout from then on.",
     );
     Ok(())
 }
