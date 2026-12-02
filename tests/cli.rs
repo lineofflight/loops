@@ -148,13 +148,41 @@ fn usage_errors_exit_2() {
         &["done"],
         &["nonsense"],
         &["--terminal"],
-        &["-h"],
         &["--workspace", "list"],
     ] {
         let out = env.run(T, args);
         assert_eq!(out.status.code(), Some(2), "{args:?}");
         assert!(String::from_utf8_lossy(&out.stderr).starts_with("Usage: loops"));
     }
+}
+
+#[test]
+fn help_describes_each_command() {
+    let env = Env::new();
+    for flag in ["-h", "--help"] {
+        let out = env.run(T, &[flag]);
+        assert_eq!(out.status.code(), Some(0), "{flag}");
+        assert!(out.stderr.is_empty(), "{flag}");
+        let help = String::from_utf8_lossy(&out.stdout);
+        assert!(help.starts_with("Usage: loops"), "{help}");
+        for command in [
+            "list [--json]",
+            "add <text>...",
+            "done <idx-or-match>...",
+            "clear",
+            "mcp",
+            "herdr install",
+            "herdr uninstall",
+            "--terminal <id>",
+        ] {
+            let line = help
+                .lines()
+                .find(|line| line.trim_start().starts_with(command))
+                .unwrap_or_else(|| panic!("no {command} in {help}"));
+            assert!(line.len() > command.len() + 4, "{line}");
+        }
+    }
+    assert_eq!(env.label("t8k"), None);
 }
 
 #[test]

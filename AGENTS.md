@@ -50,6 +50,13 @@ Standalone open loops ledger for coding agents, following the same product shape
 
 4. Antigravity plugin (`integrations/agy/`), mirroring `~/code/voice/integrations/agy/`: `mcp_config.json` registers `loops mcp` (agy names it `loops_loops`), and `rules/AGENTS.md` tells the model to read that server's instructions before its first reply, since agy writes MCP server instructions to a file rather than into the prompt. `plugin.json`'s `version` follows `Cargo.toml`'s. Check it with `agy plugin validate integrations/agy`.
 
+## Layout
+
+- `src/`: the binary, one module per concern, each opening with what it does. `tests/`: Rust integration tests, `packaging.sh` (run by `packaging.rs`) and the mod's Node tests.
+- `integrations/herdr/install.sh` installs a checkout's mod the way `loops herdr install` does.
+- `docs/`: the one-page site at <https://lineofflight.dev/loops/>, served by GitHub Pages, with its fonts and `install.sh`.
+- `prototype/`: the Python prototype CLI and `test_loops.sh`, from `dotfiles`, the reference for the binary's behavior.
+
 ## Before you finish
 
 - `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (which also runs `prototype/test_loops.sh` against the binary, unchanged but for its first case, which expected exit 2 outside Herdr, and `tests/packaging.sh`, the install scripts and the formula, offline) and `node --test tests/test_herdr_logic.mjs`, all clean. Run `shellcheck` on a shell script you change.
@@ -65,7 +72,7 @@ Squash-merge every pull request.
 
 ## Releasing
 
-Bump `version` in `Cargo.toml` and `integrations/agy/plugin.json`, then push a matching `v*` tag, only when the user asks. `.github/workflows/release.yml` checks the tag against `Cargo.toml`'s version, runs `check.yml`, builds `loops-<tag>-<target>.tar.gz` for `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`, publishes the release with `SHA256SUMS` and `loops.rb` (`scripts/render-formula.sh` from `packaging/homebrew/loops.rb`), and commits the formula to `lineofflight/homebrew-tap` when the `HOMEBREW_TAP_TOKEN` secret is set, skipping it otherwise. `docs/install.sh`, served at `https://lineofflight.dev/loops/install.sh`, installs from the same release.
+Bump `version` in `Cargo.toml` and `integrations/agy/plugin.json`, then push a matching `v*` tag, only when the user asks. `.github/workflows/release.yml` checks the tag against `Cargo.toml`'s version, runs `check.yml`, builds `loops-<tag>-<target>.tar.gz` for `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`, publishes the release with `SHA256SUMS` and `loops.rb` (`scripts/render-formula.sh` from `packaging/homebrew/loops.rb`), and commits the formula to `lineofflight/homebrew-tap` when the `HOMEBREW_TAP_TOKEN` secret is set, skipping it otherwise. `docs/install.sh`, served at `https://lineofflight.dev/loops/install.sh`, installs from the same release. Run by hand, `release.yml` checks and builds without publishing.
 
 ## Evals
 

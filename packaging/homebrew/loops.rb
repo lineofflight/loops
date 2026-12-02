@@ -34,7 +34,7 @@ class Loops < Formula
   def caveats
     <<~EOS
       Add loops to Claude Code:
-        claude mcp add loops -- loops mcp
+        claude mcp add --scope user loops -- loops mcp
 
       Other agents take the same command: loops mcp
 

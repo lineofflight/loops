@@ -10,6 +10,21 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const USAGE: &str = "Usage: loops [--terminal <id>] [list [--json] | add <text>... | done <idx-or-match>... | clear | mcp | herdr install | herdr uninstall]";
 
+const HELP: &str = "
+Commands:
+  list [--json]           Print the open loops, numbered (the default)
+  add <text>...           Record each text as a loop
+  done <idx-or-match>...  Close loops by number or by text they contain
+  clear                   Close them all
+  mcp                     Serve these as MCP tools over stdio
+  herdr install           Install or update the Herdr mod
+  herdr uninstall         Remove the Herdr mod
+
+Options:
+  --terminal <id>         Use that Herdr terminal's ledger, to hand a loop over
+  -h, --help              Print this help
+";
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args_os()
         .skip(1)
@@ -57,7 +72,8 @@ fn run(argv: &[String]) -> u8 {
             terminal = Some(id.trim().to_string());
             i += 1;
         } else if arg == "-h" || arg == "--help" {
-            return usage();
+            print(&format!("{USAGE}\n{HELP}"));
+            return 0;
         } else {
             break;
         }
