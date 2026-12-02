@@ -1,6 +1,6 @@
 //! The `loops` command line, as the Python prototype had it, plus an
-//! agent session's own ledger, a workspace's outside Herdr, `loops mcp`
-//! and `loops herdr`.
+//! agent session's own ledger, a workspace's outside Herdr, `loops mcp`,
+//! `loops setup` and `loops herdr`.
 
 use loops::ledger;
 use loops::store::{self, Error, Store};
@@ -8,7 +8,7 @@ use std::io::Write;
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const USAGE: &str = "Usage: loops [--terminal <id>] [list [--json] | add <text>... | done <idx-or-match>... | clear | mcp | herdr install | herdr uninstall]";
+const USAGE: &str = "Usage: loops [--terminal <id>] [list [--json] | add <text>... | done <idx-or-match>... | clear | mcp | setup | herdr install | herdr uninstall]";
 
 const HELP: &str = "
 Commands:
@@ -17,6 +17,7 @@ Commands:
   done <idx-or-match>...  Close loops by number or by text they contain
   clear                   Close them all
   mcp                     Serve these as MCP tools over stdio
+  setup                   Add loops to the agents found here, and the Herdr mod
   herdr install           Install or update the Herdr mod
   herdr uninstall         Remove the Herdr mod
 
@@ -83,7 +84,14 @@ fn run(argv: &[String]) -> u8 {
         None => ("list", &[][..]),
     };
 
-    // The Herdr mod's files, which no ledger has a part in.
+    // The agents' configs and the Herdr mod's files, which no ledger has
+    // a part in.
+    if cmd == "setup" {
+        if !args.is_empty() {
+            return usage();
+        }
+        return if loops::setup::run() { 0 } else { 1 };
+    }
     if cmd == "herdr" {
         let result = match args {
             [sub] if sub == "install" => loops::herdr::install(),
@@ -93,7 +101,7 @@ fn run(argv: &[String]) -> u8 {
         return match result {
             Ok(()) => 0,
             Err(message) => {
-                eprintln!("{message}");
+                eprintln!("loops: {message}");
                 1
             }
         };
