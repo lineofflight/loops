@@ -1,0 +1,35 @@
+# On every pull request and push to main, and from release.yml: format,
+# lint and test on Linux and macOS. A newer push to a pull request cancels
+# its run still in progress; any other run has a group of its own.
+name: check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          components: clippy, rustfmt
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      # Also runs prototype/test_loops.sh and tests/packaging.sh.
+      - run: cargo test --locked
+      - run: node --test tests/test_herdr_logic.mjs

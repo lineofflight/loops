@@ -110,9 +110,11 @@ node --test tests/test_herdr_logic.mjs
 
 `cargo test` also runs the prototype's `prototype/test_loops.sh` against the binary, unchanged but for its first case: outside Herdr the prototype exited 2. And `tests/packaging.sh`, which runs both install scripts and renders the formula, offline.
 
+`.github/workflows/check.yml` runs these on Linux and macOS for every pull request and push to main.
+
 Pushing a `v*` tag that matches `Cargo.toml`'s version releases it: `.github/workflows/release.yml` checks, builds the four tarballs (macOS and Linux, arm and Intel), publishes them on GitHub with `SHA256SUMS` and the formula, and commits the formula to `lineofflight/homebrew-tap` when the `HOMEBREW_TAP_TOKEN` secret is set. Run by hand, it checks and builds without publishing.
 
-`scripts/eval.sh` runs the multi-turn evals of the open loops instructions through `claude plugin eval`. They are real Claude Code sessions and spend tokens; `scripts/eval.sh --case question-pivot --runs 1` runs one case once.
+`scripts/eval.sh` runs the multi-turn evals of the open loops instructions through `claude plugin eval`. They are real Claude Code sessions and spend tokens; `scripts/eval.sh --case question-pivot --runs 1` runs one case once. `.github/workflows/evals.yml` runs them on pull requests that change the instructions or the evals, when the `ANTHROPIC_API_KEY` secret is set.
 
 ## Layout
 
@@ -121,7 +123,7 @@ Pushing a `v*` tag that matches `Cargo.toml`'s version releases it: `.github/wor
 - `evals/`: the eval cases (`cases/`), each a resumed session's history, the next turn and its graders, and `histories.py`, which writes the histories.
 - `scripts/eval.sh`: runs the evals against this binary.
 - `scripts/render-formula.sh`: renders a release's Homebrew formula from `packaging/homebrew/loops.rb` and its `SHA256SUMS`.
-- `.github/workflows/release.yml`: the release, on a `v*` tag.
+- `.github/workflows/`: the checks on every pull request (`check.yml`), the evals on pull requests that touch them (`evals.yml`), and the release, on a `v*` tag (`release.yml`).
 - `integrations/herdr/`: the Herdr mod (`mods/loops/`), which puts `<n> loops` in the status bar of any layout and opens a palette-style list to search, paste and dismiss loops, with 4-stage closing age rings and the resting age swapping to `×` under the pointer, and `install.sh`, which copies this checkout's copy into Herdr. The binary builds in the same files for `loops herdr install`.
 - `integrations/agy/`: the Antigravity plugin: the server (`mcp_config.json`), a one-line rule to read its instructions (`rules/AGENTS.md`) and `plugin.json`, its version kept with `Cargo.toml`'s.
 - `docs/`: the one-page site at <https://lineofflight.dev/loops/>, served by GitHub Pages, with its iA Writer fonts (`fonts/`), and `install.sh`, the release installer it serves.

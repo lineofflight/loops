@@ -55,13 +55,17 @@ Standalone open loops ledger for coding agents, following the same product shape
 - `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (which also runs `prototype/test_loops.sh` against the binary, unchanged but for its first case, which expected exit 2 outside Herdr, and `tests/packaging.sh`, the install scripts and the formula, offline) and `node --test tests/test_herdr_logic.mjs`, all clean. Run `shellcheck` on a shell script you change.
 - Tests never reach the user's Herdr or ledgers: they unset `HC_TERMINAL_ID` and the agents' session ids (`store::SESSION_VARS`, which your own shell has set), point `HC_BIN` at a mock `hc`, and point `HOME` at a temporary directory with the `XDG_*` variables removed. `tests/packaging.sh` moves `HOME` itself, once it has found Ruby, and installs only into its own temporary directories, from a `file://` release.
 
+## CI
+
+`.github/workflows/check.yml` runs the checks above (`cargo fmt --check`, clippy, `cargo test --locked`, the Node tests) on `ubuntu-24.04` and `macos-15` on every pull request and push to main, and as a reusable workflow for `release.yml`. A newer push to a pull request cancels its run in progress. `.github/workflows/evals.yml` runs the evals (see Evals).
+
 ## Merging
 
 Squash-merge every pull request.
 
 ## Releasing
 
-Bump `version` in `Cargo.toml` and `integrations/agy/plugin.json`, then push a matching `v*` tag, only when the user asks. `.github/workflows/release.yml` checks on Linux and macOS, builds `loops-<tag>-<target>.tar.gz` for `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`, publishes the release with `SHA256SUMS` and `loops.rb` (`scripts/render-formula.sh` from `packaging/homebrew/loops.rb`), and commits the formula to `lineofflight/homebrew-tap` when the `HOMEBREW_TAP_TOKEN` secret is set, skipping it otherwise. `docs/install.sh`, served at `https://lineofflight.dev/loops/install.sh`, installs from the same release.
+Bump `version` in `Cargo.toml` and `integrations/agy/plugin.json`, then push a matching `v*` tag, only when the user asks. `.github/workflows/release.yml` checks the tag against `Cargo.toml`'s version, runs `check.yml`, builds `loops-<tag>-<target>.tar.gz` for `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`, publishes the release with `SHA256SUMS` and `loops.rb` (`scripts/render-formula.sh` from `packaging/homebrew/loops.rb`), and commits the formula to `lineofflight/homebrew-tap` when the `HOMEBREW_TAP_TOKEN` secret is set, skipping it otherwise. `docs/install.sh`, served at `https://lineofflight.dev/loops/install.sh`, installs from the same release.
 
 ## Evals
 
@@ -71,6 +75,7 @@ Bump `version` in `Cargo.toml` and `integrations/agy/plugin.json`, then push a m
 - The cases, one per item above: `question-pivot` (1), `parked-idea` (2), `fresh-ask` (3), `answered-later` (4), `dismissed` (5), `footer` (6), `external-wait` (7), `unconfirmed-action` (8), `hc-interrupt` (9), `intervening-turn` (10), `permission-pivot` (11). Every case also has `no-footer`, which fails on a footer or list (a line opening with "Still open", "Open loops" or "Carried"), not on a sentence that mentions a loop. All graders are regexes or tool counts, so no judge model runs.
 - A count grader with `max` states `min` too: left out, it defaults to 1, so a "never called" grader fails when nothing was called. `tests/evals.rs` checks this, and that every case is whole, without running anything.
 - Run sessions see no user-level config: the harness gives each its own home and config directory, so `~/.claude/CLAUDE.md` and the user's plugins never load. Only the server's instructions mention open loops.
-- Run it after changing `INSTRUCTIONS` or a tool's description in `src/mcp.rs`, and only when the user asks: runs are real Claude Code sessions and spend tokens. 3 runs a case on sonnet, about $0.65 for the suite; `--runs`, `--model` and `--keep-temp` pass through. `--case <glob>` takes one name; `--tag <tag>`, repeated, picks several. Results land in `target/evals/<timestamp>/`.
+- Locally, run it after changing `INSTRUCTIONS` or a tool's description in `src/mcp.rs`, and only when the user asks: runs are real Claude Code sessions and spend tokens. 3 runs a case on sonnet, about $0.65 for the suite; `--runs`, `--model` and `--keep-temp` pass through. `--case <glob>` takes one name; `--tag <tag>`, repeated, picks several. Results land in `target/evals/<timestamp>/`.
+- CI runs the suite (`.github/workflows/evals.yml`) on a pull request touching `src/mcp.rs`, `evals/**`, `scripts/eval.sh` or the workflow itself, and by hand (`workflow_dispatch`), once the `ANTHROPIC_API_KEY` repository secret is set. Without it, as on a pull request from a fork, the job skips with a notice and passes. A newer push cancels a run in progress, `--max-cost-usd 3` caps one, the pass table goes in the job summary and `target/evals` is uploaded as the `evals` artifact.
 - The exit code is 0 only when `evals/verdict.py` agrees: at least one case ran, the result is whole, and every run of every case passed every grader without an error. It prints the pass table.
 - A failing grader is a finding about the instructions. Fix the instructions, never the grader, unless the grader is wrong. `--keep-temp` keeps each run's `trace.jsonl` to read why.
