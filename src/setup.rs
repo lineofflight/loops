@@ -223,22 +223,21 @@ pub(crate) fn same_files(dir: &Path, files: &[(&str, &str)]) -> bool {
 }
 
 /// `agy plugin install` from a copy of the plugin in a temporary folder,
-/// which agy copies into its own.
+/// which agy copies into its own. The folder is made fresh, with a random
+/// name, for this user alone, so nothing planted in a shared temporary
+/// folder is written through or installed; it goes when this returns.
 fn install_agy(bin: &Path) -> Result<(), String> {
-    let staged = env::temp_dir().join(format!("loops-setup-{}", std::process::id()));
-    let plugin = staged.join("loops");
-    let installed = AGY_FILES
-        .iter()
-        .try_for_each(|(name, text)| {
-            let file = plugin.join(name);
-            fs::create_dir_all(file.parent().unwrap_or(&plugin))
-                .and_then(|()| fs::write(&file, text))
-                .map_err(|e| format!("can't write {}: {e}", file.display()))
-        })
-        .and_then(|()| {
-            let plugin = plugin.to_string_lossy();
-            run_cli(bin, &["plugin", "install", &plugin]).map(drop)
-        });
-    let _ = fs::remove_dir_all(&staged);
-    installed
+    let staged = tempfile::Builder::new()
+        .prefix("loops-setup-")
+        .tempdir()
+        .map_err(|e| format!("can't make a temporary folder: {e}"))?;
+    let plugin = staged.path().join("loops");
+    for (name, text) in AGY_FILES {
+        let file = plugin.join(name);
+        fs::create_dir_all(file.parent().unwrap_or(&plugin))
+            .and_then(|()| fs::write(&file, text))
+            .map_err(|e| format!("can't write {}: {e}", file.display()))?;
+    }
+    let plugin = plugin.to_string_lossy();
+    run_cli(bin, &["plugin", "install", &plugin]).map(drop)
 }
