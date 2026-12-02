@@ -1,6 +1,6 @@
 //! The `loops` command line, as the Python prototype had it, plus an
-//! agent session's own ledger, a workspace's outside Herdr, and `loops
-//! mcp`.
+//! agent session's own ledger, a workspace's outside Herdr, `loops mcp`
+//! and `loops herdr`.
 
 use loops::ledger;
 use loops::store::{self, Error, Store};
@@ -8,7 +8,7 @@ use std::io::Write;
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const USAGE: &str = "Usage: loops [--terminal <id>] [list [--json] | add <text>... | done <idx-or-match>... | clear | mcp]";
+const USAGE: &str = "Usage: loops [--terminal <id>] [list [--json] | add <text>... | done <idx-or-match>... | clear | mcp | herdr install | herdr uninstall]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args_os()
@@ -66,6 +66,22 @@ fn run(argv: &[String]) -> u8 {
         Some((cmd, args)) => (cmd.as_str(), args),
         None => ("list", &[][..]),
     };
+
+    // The Herdr mod's files, which no ledger has a part in.
+    if cmd == "herdr" {
+        let result = match args {
+            [sub] if sub == "install" => loops::herdr::install(),
+            [sub] if sub == "uninstall" => loops::herdr::uninstall(),
+            _ => return usage(),
+        };
+        return match result {
+            Ok(()) => 0,
+            Err(message) => {
+                eprintln!("{message}");
+                1
+            }
+        };
+    }
 
     // A terminal given outright is that terminal's label, whoever asks:
     // how one session hands a loop to another. Else the ledger of the

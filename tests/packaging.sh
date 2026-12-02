@@ -171,6 +171,8 @@ grep -qF 'version "0.1.0"' "$formula" || fail "the formula has no version"
 grep -qF 'def caveats' "$formula" || fail "the formula has no caveats"
 grep -qF 'claude mcp add loops -- loops mcp' "$formula" ||
   fail "the formula does not say how to add loops to Claude Code"
+grep -qF 'loops herdr install' "$formula" ||
+  fail "the formula does not say how to install the Herdr mod"
 ! grep -q '@[A-Z0-9_]*@' "$formula" || fail "the formula has a placeholder left"
 if [ -n "$ruby" ]; then
   "$ruby" -c "$formula" >/dev/null || fail "the formula is not valid Ruby"
