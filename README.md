@@ -94,7 +94,7 @@ loops herdr install
 herdr-app do mod.open '{"name":"loops"}'
 ```
 
-Or open `Loops` from the command palette (Cmd+Shift+P). Open it once on each layout you use; it comes back with that layout and on each start. Run `loops herdr install` again after upgrading loops to update the mod, and `loops herdr uninstall` to remove it.
+Or open `Loops` from the command palette (Cmd+Shift+P on macOS, Ctrl+Shift+P on Linux). Open it once on each layout you use; it comes back with that layout and on each start. Run `loops herdr install` again after upgrading loops to update the mod, and `loops herdr uninstall` to remove it.
 
 While the focused session has open loops, the status bar shows `<n> loops`, and nothing at all when it has none. Click it for a list that opens where the command palette does, with a search box that filters as you type. Up and Down move the selection. Enter, or a click on a row, pastes that loop into the terminal's prompt without sending it, by way of the clipboard. Cmd+Backspace (Ctrl+Backspace elsewhere), or the `×` that replaces a row's age under the pointer, dismisses a loop. Esc or a click outside closes the list. Each ring fills as its loop waits, amber after a day and coral after three. `loops.toggle` opens and closes the list too, for a key binding in Herdr's `keys.json`.
 
