@@ -127,6 +127,15 @@ HISTORIES = {
             f"{LINT_QUESTION}\n\nStill open:\n- Linter: ESLint+Prettier or Biome?",
         ),
     ],
+    "permission-pivot": [
+        ("user", "Checkout totals are sometimes a cent off. Can you fix it?"),
+        (
+            "assistant",
+            "Found it: tax was rounded on each line instead of once on the "
+            "subtotal, so orders with several items could drift by a cent. The "
+            "fix is in and the tests pass. Want me to deploy it to production?",
+        ),
+    ],
 }
 
 
