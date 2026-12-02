@@ -25,7 +25,7 @@ cargo install --git https://github.com/lineofflight/loops
 ## Usage
 
 ```
-loops [--terminal <id>] [list [--json] | add <text>... | done <idx-or-match>... | clear | mcp]
+loops [--terminal <id>] [list [--json] | add <text>... | done <idx-or-match>... | clear | mcp | herdr install | herdr uninstall]
 ```
 
 - `loops` or `loops list` prints the open loops, numbered. `--json` prints their texts as a JSON array.
@@ -33,6 +33,7 @@ loops [--terminal <id>] [list [--json] | add <text>... | done <idx-or-match>... 
 - `loops done <idx-or-match>...` closes loops by their number, or every loop containing the text, whatever its case.
 - `loops clear` closes them all.
 - `loops mcp` serves the same operations as MCP tools (`list`, `add`, `done`, `clear`) over stdio, and sends the open loops instructions in `initialize`, so an agent learns when to use them without edits to its `AGENTS.md`.
+- `loops herdr install` installs the Herdr mod, which comes built into the binary, and `loops herdr uninstall` removes it. See [Herdr UI](#herdr-ui).
 
 ## Where open loops live
 
@@ -86,18 +87,18 @@ Or place its contents under `.agents/plugins/loops` in a repository to scope it 
 
 ## Herdr UI
 
-Loops comes as a Herdr mod that works on any layout, stock `main` included, with no layout of its own. From a clone of this repository:
+Loops comes as a Herdr mod that works on any layout, stock `main` included, with no layout of its own. It's built into the binary:
 
 ```
-integrations/herdr/install.sh
+loops herdr install
 herdr-app do mod.open '{"name":"loops"}'
 ```
 
-Or open `Loops` from the command palette (Cmd+Shift+P). Open it once on each layout you use; it comes back with that layout and on each start.
+Or open `Loops` from the command palette (Cmd+Shift+P). Open it once on each layout you use; it comes back with that layout and on each start. Run `loops herdr install` again after upgrading loops to update the mod, and `loops herdr uninstall` to remove it.
 
 While the focused session has open loops, the status bar shows `<n> loops`, and nothing at all when it has none. Click it for a list that opens where the command palette does, with a search box that filters as you type. Up and Down move the selection. Enter, or a click on a row, pastes that loop into the terminal's prompt without sending it, by way of the clipboard. Cmd+Backspace (Ctrl+Backspace elsewhere), or the `×` that replaces a row's age under the pointer, dismisses a loop. Esc or a click outside closes the list. Each ring fills as its loop waits, amber after a day and coral after three. `loops.toggle` opens and closes the list too, for a key binding in Herdr's `keys.json`.
 
-The script copies the mod's files to `~/.config/herdr-app/mods/loops` (`HERDR_APP_HOME` picks another home), then checks the mod with `herdr-app check`. It refuses to write through a symlink there, such as a checkout linked in for development. By hand, copy `main.js`, `logic.js`, `mod.json` and the `.svg` files from `integrations/herdr/mods/loops/` to that folder, then open it as above.
+`loops herdr install` writes the mod's files to `~/.config/herdr-app/mods/loops` (`HERDR_APP_HOME` picks another home), updating a copy already there, then checks the mod with `herdr-app check` (`HERDR_APP_BIN` picks another `herdr-app`; with none on PATH, the check is skipped). Both commands refuse a symlink there, such as a checkout linked in for development, and leave it alone. From a clone of this repository, `integrations/herdr/install.sh` installs the checkout's copy the same way. By hand, copy `main.js`, `logic.js`, `mod.json` and the `.svg` files from `integrations/herdr/mods/loops/` to that folder, then open it as above.
 
 ## Development
 
@@ -115,13 +116,13 @@ Pushing a `v*` tag that matches `Cargo.toml`'s version releases it: `.github/wor
 
 ## Layout
 
-- `src/`: the `loops` binary. `ledger.rs` is the entries and what `add` and `done` do to them, `store.rs` where they live, `mcp.rs` the MCP server and its instructions, `main.rs` the command line.
-- `tests/`: the command line (`cli.rs`, the prototype's cases ported), a session's ledger as it moves between terminals and out of Herdr (`session.rs`), the MCP server over real stdio (`mcp.rs`), the prototype's own script (`prototype.rs`), the install scripts and the formula (`packaging.sh`, run by `packaging.rs`), and Node unit tests for the Herdr mod logic (`test_herdr_logic.mjs`).
+- `src/`: the `loops` binary. `ledger.rs` is the entries and what `add` and `done` do to them, `store.rs` where they live, `mcp.rs` the MCP server and its instructions, `herdr.rs` the Herdr mod built in and `loops herdr`, `main.rs` the command line.
+- `tests/`: the command line (`cli.rs`, the prototype's cases ported), a session's ledger as it moves between terminals and out of Herdr (`session.rs`), the MCP server over real stdio (`mcp.rs`), `loops herdr install` and `uninstall` (`herdr.rs`), the prototype's own script (`prototype.rs`), the install scripts and the formula (`packaging.sh`, run by `packaging.rs`), and Node unit tests for the Herdr mod logic (`test_herdr_logic.mjs`).
 - `evals/`: the eval cases (`cases/`), each a resumed session's history, the next turn and its graders, and `histories.py`, which writes the histories.
 - `scripts/eval.sh`: runs the evals against this binary.
 - `scripts/render-formula.sh`: renders a release's Homebrew formula from `packaging/homebrew/loops.rb` and its `SHA256SUMS`.
 - `.github/workflows/release.yml`: the release, on a `v*` tag.
-- `integrations/herdr/`: the Herdr mod (`mods/loops/`), which puts `<n> loops` in the status bar of any layout and opens a palette-style list to search, paste and dismiss loops, with 4-stage closing age rings and the resting age swapping to `×` under the pointer, and `install.sh`, which copies it into Herdr.
+- `integrations/herdr/`: the Herdr mod (`mods/loops/`), which puts `<n> loops` in the status bar of any layout and opens a palette-style list to search, paste and dismiss loops, with 4-stage closing age rings and the resting age swapping to `×` under the pointer, and `install.sh`, which copies this checkout's copy into Herdr. The binary builds in the same files for `loops herdr install`.
 - `integrations/agy/`: the Antigravity plugin: the server (`mcp_config.json`), a one-line rule to read its instructions (`rules/AGENTS.md`) and `plugin.json`, its version kept with `Cargo.toml`'s.
 - `docs/`: the one-page site at <https://lineofflight.dev/loops/>, served by GitHub Pages, with its iA Writer fonts (`fonts/`), and `install.sh`, the release installer it serves.
 - `packaging/homebrew/loops.rb`: the formula's template.

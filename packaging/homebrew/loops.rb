@@ -37,6 +37,9 @@ class Loops < Formula
         claude mcp add loops -- loops mcp
 
       Other agents take the same command: loops mcp
+
+      With Herdr, install its mod (again after each upgrade):
+        loops herdr install
     EOS
   end
 
