@@ -1,11 +1,12 @@
 //! The Herdr mod, built into the binary: `loops herdr install` writes its
 //! runtime files to Herdr's home and checks them with `herdr-app`, and
-//! `loops herdr uninstall` removes them. Neither reads a ledger or calls
-//! `hc`.
+//! `loops herdr uninstall` removes them. `loops setup` installs it the
+//! same way when Herdr is here. None reads a ledger or calls `hc`.
 
-use std::io::{ErrorKind, Write};
+use crate::setup::{Outcome, on_path, same_files, say};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::{env, fs};
 
 macro_rules! mod_file {
@@ -28,15 +29,26 @@ pub const FILES: [(&str, &str); 7] = [
     mod_file!("arc-4.svg"),
 ];
 
-/// Where the mod goes: `$HERDR_APP_HOME/mods/loops`, Herdr's home being
-/// `~/.config/herdr-app` unless set.
-fn mod_dir() -> Result<PathBuf, String> {
-    let home = env::var_os("HERDR_APP_HOME")
+/// Herdr's home: `$HERDR_APP_HOME`, else `~/.config/herdr-app`.
+fn home() -> Result<PathBuf, String> {
+    env::var_os("HERDR_APP_HOME")
         .filter(|home| !home.is_empty())
         .map(PathBuf::from)
         .or_else(|| env::home_dir().map(|home| home.join(".config").join("herdr-app")))
-        .ok_or("loops: no home directory to find Herdr's in")?;
-    Ok(home.join("mods").join("loops"))
+        .ok_or_else(|| "no home directory to find Herdr's in".into())
+}
+
+/// Where the mod goes: `mods/loops` in Herdr's home.
+fn mod_dir() -> Result<PathBuf, String> {
+    Ok(home()?.join("mods").join("loops"))
+}
+
+/// `$HERDR_APP_BIN`, else the `herdr-app` on PATH.
+fn herdr_app() -> Option<PathBuf> {
+    env::var_os("HERDR_APP_BIN")
+        .filter(|bin| !bin.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| on_path("herdr-app"))
 }
 
 /// A symlink in the mod's place is most likely a checkout linked in for
@@ -46,30 +58,50 @@ fn is_symlink(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
 }
 
-/// Prints a line to stdout, a reader that went away aside.
-fn say(line: &str) {
-    let _ = writeln!(std::io::stdout().lock(), "{line}");
-}
-
 pub fn install() -> Result<(), String> {
     let dir = mod_dir()?;
-    if is_symlink(&dir) {
-        return Err(format!(
-            "loops: {} is a symlink, so it is left alone. Remove it to install a copy.",
-            dir.display()
-        ));
+    put(&dir)?;
+    if !check(&dir)? {
+        say("herdr-app not found, so the mod was not checked.");
     }
-    fs::create_dir_all(&dir).map_err(|e| format!("loops: can't create {}: {e}", dir.display()))?;
-    for (name, text) in FILES {
-        write(&dir, name, text)
-            .map_err(|e| format!("loops: can't write {}: {e}", dir.join(name).display()))?;
-    }
-    check(&dir)?;
     say(&format!("Installed the Loops mod to {}.", dir.display()));
     say(r#"Open it once on each layout you use: herdr-app do mod.open '{"name":"loops"}'"#);
     say(
         "(or Loops in the command palette, Cmd+Shift+P on macOS, Ctrl+Shift+P on Linux). It comes back with that layout from then on.",
     );
+    Ok(())
+}
+
+/// For `loops setup`: the mod installed when `herdr-app` is on PATH or
+/// Herdr's home exists, unless the mod there is already this one or a
+/// link, which is left alone.
+pub fn setup() -> Result<Outcome, String> {
+    let home = home()?;
+    if !home.exists() && herdr_app().is_none() {
+        return Ok(Outcome::NotFound);
+    }
+    let dir = home.join("mods").join("loops");
+    if is_symlink(&dir) || same_files(&dir, &FILES) {
+        return Ok(Outcome::AlreadySetUp);
+    }
+    put(&dir)?;
+    check(&dir)?;
+    Ok(Outcome::SetUp)
+}
+
+/// Writes the mod's files to `dir`, refusing a link there.
+fn put(dir: &Path) -> Result<(), String> {
+    if is_symlink(dir) {
+        return Err(format!(
+            "{} is a symlink, so it is left alone. Remove it to install a copy.",
+            dir.display()
+        ));
+    }
+    fs::create_dir_all(dir).map_err(|e| format!("can't create {}: {e}", dir.display()))?;
+    for (name, text) in FILES {
+        write(dir, name, text)
+            .map_err(|e| format!("can't write {}: {e}", dir.join(name).display()))?;
+    }
     Ok(())
 }
 
@@ -85,26 +117,29 @@ fn write(dir: &Path, name: &str, text: &str) -> std::io::Result<()> {
         })
 }
 
-/// Checks the mod with `$HERDR_APP_BIN`, else the `herdr-app` on PATH,
-/// and with neither, says it went unchecked.
-fn check(dir: &Path) -> Result<(), String> {
-    let given = env::var_os("HERDR_APP_BIN").filter(|bin| !bin.is_empty());
-    let bin = given.clone().unwrap_or_else(|| "herdr-app".into());
-    match Command::new(&bin).arg("check").arg(dir).status() {
-        Ok(status) if status.success() => Ok(()),
-        Ok(_) => Err(format!(
-            "loops: herdr-app check failed for {}.",
-            dir.display()
-        )),
-        Err(e) if e.kind() == ErrorKind::NotFound && given.is_none() => {
-            say("herdr-app not found, so the mod was not checked.");
-            Ok(())
-        }
-        Err(e) => Err(format!(
-            "loops: can't run {}: {e}",
-            Path::new(&bin).display()
-        )),
+/// Checks the mod with `herdr-app check`: false if there is no
+/// `herdr-app` to check it with.
+fn check(dir: &Path) -> Result<bool, String> {
+    let Some(bin) = herdr_app() else {
+        return Ok(false);
+    };
+    let out = Command::new(&bin)
+        .arg("check")
+        .arg(dir)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("can't run {}: {e}", bin.display()))?;
+    if out.status.success() {
+        return Ok(true);
     }
+    let said = String::from_utf8_lossy(&out.stderr)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    Err(format!(
+        "herdr-app check failed for {}: {said}",
+        dir.display()
+    ))
 }
 
 pub fn uninstall() -> Result<(), String> {
@@ -118,11 +153,11 @@ pub fn uninstall() -> Result<(), String> {
             ));
             return Ok(());
         }
-        Err(e) => return Err(format!("loops: can't read {}: {e}", dir.display())),
+        Err(e) => return Err(format!("can't read {}: {e}", dir.display())),
     };
     if meta.file_type().is_symlink() {
         return Err(format!(
-            "loops: {} is a symlink, so it is left alone. Remove the link yourself.",
+            "{} is a symlink, so it is left alone. Remove the link yourself.",
             dir.display()
         ));
     }
@@ -131,7 +166,7 @@ pub fn uninstall() -> Result<(), String> {
     } else {
         fs::remove_file(&dir)
     };
-    removed.map_err(|e| format!("loops: can't remove {}: {e}", dir.display()))?;
+    removed.map_err(|e| format!("can't remove {}: {e}", dir.display()))?;
     say(&format!("Removed the Loops mod from {}.", dir.display()));
     Ok(())
 }

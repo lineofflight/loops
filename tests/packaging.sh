@@ -74,8 +74,8 @@ case $out in
   *) fail "install.sh did not say $bin is not on PATH: $out" ;;
 esac
 case $out in
-  *"claude mcp add --scope user loops -- loops mcp"*) ;;
-  *) fail "install.sh did not say how to add loops to Claude Code: $out" ;;
+  *"  loops setup"*) ;;
+  *) fail "install.sh did not say how to add loops to the agents: $out" ;;
 esac
 [ -z "$(find "$bin" -name '.loops.*')" ] || fail "install.sh left a staged file"
 
@@ -169,10 +169,8 @@ for target in $targets; do
 done
 grep -qF 'version "0.1.0"' "$formula" || fail "the formula has no version"
 grep -qF 'def caveats' "$formula" || fail "the formula has no caveats"
-grep -qF 'claude mcp add --scope user loops -- loops mcp' "$formula" ||
-  fail "the formula does not say how to add loops to Claude Code"
-grep -qF 'loops herdr install' "$formula" ||
-  fail "the formula does not say how to install the Herdr mod"
+grep -qxF '        loops setup' "$formula" ||
+  fail "the formula does not say how to add loops to the agents"
 ! grep -q '@[A-Z0-9_]*@' "$formula" || fail "the formula has a placeholder left"
 if [ -n "$ruby" ]; then
   "$ruby" -c "$formula" >/dev/null || fail "the formula is not valid Ruby"

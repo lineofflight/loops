@@ -26,15 +26,21 @@ cargo install --git https://github.com/lineofflight/loops
 
 ## Adding it to an agent
 
-Claude Code:
+```
+loops setup
+```
+
+This adds loops to Claude Code, Codex and Antigravity, whichever are on your `PATH`, and installs the Herdr mod if you have Herdr. Run it again after upgrading loops to update the mod and the Antigravity plugin; it leaves alone what's already set up.
+
+Other agents that run stdio MCP servers take the same command, `loops mcp`. The server tells the agent when to use it, so there's nothing to add to your `AGENTS.md`.
+
+By hand, Claude Code:
 
 ```
 claude mcp add --scope user loops -- loops mcp
 ```
 
-Other agents that run stdio MCP servers take the same command, `loops mcp`. The server tells the agent when to use it, so there's nothing to add to your `AGENTS.md`.
-
-Codex also needs the Herdr terminal passed on and the tools approved, in `~/.codex/config.toml`:
+Codex, in `~/.codex/config.toml`, with the Herdr terminal passed on and the tools approved:
 
 ```toml
 [mcp_servers.loops]
@@ -44,21 +50,17 @@ env_vars = ["HC_TERMINAL_ID"]
 default_tools_approval_mode = "approve"
 ```
 
-Antigravity takes a plugin, installed from a clone of this repository (see [its README](integrations/agy/README.md)):
-
-```
-agy plugin install ./integrations/agy
-agy plugin enable loops
-```
+Antigravity, from a clone of this repository (see [the plugin's README](integrations/agy/README.md)): `agy plugin install ./integrations/agy`, then `agy plugin enable loops`.
 
 ## Herdr
 
+`loops setup` installs the mod when it finds Herdr, and `loops herdr install` installs it alone. Then open it once on each layout you use:
+
 ```
-loops herdr install
 herdr-app do mod.open '{"name":"loops"}'
 ```
 
-Or open `Loops` from the command palette (Cmd+Shift+P on macOS, Ctrl+Shift+P on Linux). Open it once on each layout you use. Run `loops herdr install` again after upgrading loops, and `loops herdr uninstall` to remove it.
+Or open `Loops` from the command palette (Cmd+Shift+P on macOS, Ctrl+Shift+P on Linux). Run either command again after upgrading loops, and `loops herdr uninstall` to remove the mod.
 
 The status bar shows `<n> loops` for the focused session. Click it for a searchable list: Enter pastes a loop into the prompt without sending it, and Cmd+Backspace or its `×` dismisses it. Each loop's ring fills as it waits, turning amber after a day and coral after three. Bind `loops.toggle` to a key to open the list from the keyboard.
 

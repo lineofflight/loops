@@ -171,6 +171,7 @@ fn help_describes_each_command() {
             "done <idx-or-match>...",
             "clear",
             "mcp",
+            "setup",
             "herdr install",
             "herdr uninstall",
             "--terminal <id>",

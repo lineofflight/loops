@@ -81,10 +81,9 @@ main() {
       ;;
   esac
   echo
-  echo "Next, add it to Claude Code:"
-  echo "  claude mcp add --scope user loops -- loops mcp"
-  echo "Other agents take the same command: loops mcp"
-  echo "With Herdr, install its mod: loops herdr install"
+  echo "Next, add it to your agents (Claude Code, Codex, Antigravity) and Herdr:"
+  echo "  loops setup"
+  echo "Other agents take the server command: loops mcp"
 }
 
 main "$@"
