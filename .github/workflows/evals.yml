@@ -1,0 +1,61 @@
+# Run the evals, scripts/eval.sh, on a pull request that changes the open
+# loops instructions, the cases or how they run, and by hand. A full run
+# costs about $0.70, so a newer push cancels a run still in progress.
+# Without the ANTHROPIC_API_KEY secret, as on a pull request from a fork,
+# the job skips them and passes.
+name: evals
+
+on:
+  pull_request:
+    paths:
+      - src/mcp.rs
+      - evals/**
+      - scripts/eval.sh
+      - .github/workflows/evals.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: evals-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  evals:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      LOOPS_EVAL_OUT: ${{ github.workspace }}/target/evals/${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Skip the evals
+        if: env.ANTHROPIC_API_KEY == ''
+        run: echo "::notice::ANTHROPIC_API_KEY is not set, so the evals are skipped."
+      - uses: actions/checkout@v7
+        if: env.ANTHROPIC_API_KEY != ''
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        if: env.ANTHROPIC_API_KEY != ''
+        with:
+          toolchain: stable
+      - name: Install Claude Code
+        if: env.ANTHROPIC_API_KEY != ''
+        run: |
+          curl -fsSL https://claude.ai/install.sh | bash
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      # A ceiling on what one run may spend, about four times a full run.
+      - run: scripts/eval.sh --max-cost-usd 3
+        if: env.ANTHROPIC_API_KEY != ''
+      - name: Pass table
+        if: ${{ !cancelled() && env.ANTHROPIC_API_KEY != '' }}
+        run: |
+          {
+            echo '```'
+            python3 -I evals/verdict.py "$LOOPS_EVAL_OUT/aggregate-result.json" 2>&1 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && env.ANTHROPIC_API_KEY != '' }}
+        with:
+          name: evals
+          path: target/evals
