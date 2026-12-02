@@ -29,7 +29,7 @@ cargo install --git https://github.com/lineofflight/loops
 Claude Code:
 
 ```
-claude mcp add loops -- loops mcp
+claude mcp add --scope user loops -- loops mcp
 ```
 
 Other agents that run stdio MCP servers take the same command, `loops mcp`. The server tells the agent when to use it, so there's nothing to add to your `AGENTS.md`.
