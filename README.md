@@ -114,7 +114,7 @@ node --test tests/test_herdr_logic.mjs
 
 Pushing a `v*` tag that matches `Cargo.toml`'s version releases it: `.github/workflows/release.yml` checks, builds the four tarballs (macOS and Linux, arm and Intel), publishes them on GitHub with `SHA256SUMS` and the formula, and commits the formula to `lineofflight/homebrew-tap` when the `HOMEBREW_TAP_TOKEN` secret is set. Run by hand, it checks and builds without publishing.
 
-`scripts/eval.sh` runs the multi-turn evals of the open loops instructions through `claude plugin eval`. They are real Claude Code sessions and spend tokens; `scripts/eval.sh --case question-pivot --runs 1` runs one case once. `.github/workflows/evals.yml` runs them on pull requests that change the instructions or the evals, when the `ANTHROPIC_API_KEY` secret is set.
+`scripts/eval.sh` runs the multi-turn evals of the open loops instructions through `claude plugin eval`. They are real Claude Code sessions and spend tokens; `scripts/eval.sh --case question-pivot --runs 1` runs one case once. `.github/workflows/evals.yml` runs them on pull requests that change the instructions or the evals, with the lineofflight organization's `ANTHROPIC_API_KEY` secret, and skips them when it is unavailable, as on a pull request from a fork.
 
 ## Layout
 
