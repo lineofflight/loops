@@ -167,7 +167,7 @@ fn the_built_in_files_are_the_mod_s_runtime_files() {
         .collect();
     built_in.sort();
     assert_eq!(built_in, runtime_files());
-    assert_eq!(runtime_files().len(), 7);
+    assert_eq!(runtime_files().len(), 8);
 }
 
 #[test]

@@ -1,8 +1,8 @@
 #!/bin/sh
 # Install the Loops mod into Herdr from this checkout: the mod's runtime
 # files to $HERDR_APP_HOME/mods/loops, then check the mod with herdr-app.
-# It needs no layout of its own: it shows in the status bar of whichever
-# layout it is opened on, stock main included.
+# It needs no layout of its own: it shows on whichever layout it is opened
+# on, stock main included.
 #
 # HERDR_APP_HOME  Herdr's home (default: ~/.config/herdr-app)
 # HERDR_APP_BIN   the herdr-app that checks the mod (default: the one on

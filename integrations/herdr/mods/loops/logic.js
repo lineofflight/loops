@@ -136,3 +136,91 @@ export function partitionLoops(terminalsList, agentsList, panesList, currentTerm
 
   return { current, currentRaw, currentLoops: currentEntries.map((e) => e.text), currentEntries, others, total };
 }
+
+// Herdr's main layout draws its tab strip with the sheet-tabs mod. What
+// follows is that mod's own reckoning, as Herdr 0.1.20 ships it, for the loops
+// button to sit just left of the strip's Files and Changes without reaching
+// its tabs.
+
+const cleanTitle = (s) => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
+
+// The pane a tab is named after: its first agent's, else its first.
+export function tabLead(tabId, panesList) {
+  const list = panesList ?? [];
+  return list.find((p) => p.tab === tabId && p.program?.agent) ?? list.find((p) => p.tab === tabId);
+}
+
+// A tab's name in the strip: one Herdr named follows its agent's live title,
+// as the agents list does; a name the person gave stays.
+export function tabLabel(tab, lead) {
+  const prog = lead?.program?.name;
+  const base = tab.named ? tab.name : prog ?? "Terminal";
+  if (!lead?.program?.agent) return base;
+  const live = cleanTitle(lead.title);
+  const path = /^[~/]|^[A-Za-z]:\\/.test((lead.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
+  const telling = live && live !== lead.terminal && live !== prog && !path && !live.includes("@") && live.toLowerCase() !== lead.program.key;
+  return (tab.name === prog || !tab.named) && telling ? live : base;
+}
+
+// A panel button's width besides its words: 9px in at each side, and a 14px
+// icon 6px from the words. Without words, it is 32px wide.
+export const BUTTON_ROOM = 9 + 14 + 6 + 9;
+// The least room left between the strip's + button and the loops button.
+const CLEAR = 8;
+
+// Where the loops button goes in a sheet-tabs strip `width` wide: its right
+// edge `right` px in from the strip's, `width` wide, `compact` (the count
+// alone) where Files and Changes show only their icons or the words don't
+// fit; null where the strip shows no panel buttons or the button would reach
+// its tabs. `tabs` are the shown space's, each with `text`, its name's width
+// as drawn; `files`, `changes`, `full` and `short` are the widths of "Files",
+// "Changes", "<n> loops" and "<n>" as drawn. `window` is herdr's window(),
+// `sidebar` the layout's sidebar node, `panels` shared("workspace.panels").
+export function buttonInStrip(s) {
+  const zoom = s.zoom || 1;
+  const win = s.window ?? {};
+  const sidebar = s.sidebar;
+  const lights =
+    win.platform === "macos" && win.titlebar === "none" && !win.fullscreen && Array.isArray(s.trafficLights)
+      ? Math.max(0, (s.trafficLights[0] + 64) / zoom - (sidebar?.hidden ? 0 : sidebar?.size?.px ?? 0))
+      : 0;
+  const captions = win.buttons ? 3 * (win.platform === "windows" ? 28 : 22) + 2 * 8 + 16 : 0;
+  const restore = sidebar?.hidden ? 28 : 0;
+  const compact = s.width - Math.max(11, lights) - 12 - captions - restore - 28 < 90;
+  const left = Math.max(compact ? 4 : 11, lights);
+  const right = compact ? 4 : 12;
+  const captionWidth = win.buttons && compact ? 3 * 20 + 2 * 4 : captions;
+  const tabRoom = s.width - left - right - restore - captionWidth - 28;
+  const panels = Array.isArray(s.panels) ? s.panels : ["files", "changes"];
+  const files = panels.includes("files");
+  const changes = panels.includes("changes");
+  const labelled = (files ? 64 : 0) + (changes ? 86 : 0);
+  const bare = (files + changes) * 32;
+  const labels = tabRoom >= 110 + labelled;
+  if (!labels && tabRoom < 110 + bare) return null;
+  const tabWidth = tabRoom - (labels ? labelled : bare);
+  const narrow = tabWidth < 145;
+
+  // How far the tabs, and the + button after them, reach from the strip's left.
+  let reach = left + restore + 28;
+  for (const tab of s.tabs ?? []) {
+    const squeeze = tab.active && narrow;
+    const parts = [Math.min(tab.text, 170)];
+    if (tab.icon) parts.push(14);
+    if (!squeeze && tab.zoomed) parts.push(12);
+    if (!squeeze && tab.status === "working") parts.push(12);
+    if (!squeeze && (tab.status === "blocked" || tab.status === "done")) parts.push(6);
+    if (tab.active && !squeeze) parts.push(12);
+    const gap = squeeze ? 4 : 7;
+    let drawn = 2 * (squeeze ? 4 : 13) + parts.reduce((a, b) => a + b, 0) + (parts.length - 1) * gap;
+    if (tab.active) drawn = Math.min(drawn, Math.max(0, tabWidth - (compact ? 0 : 18)));
+    reach += drawn + (tab.active && !compact ? 18 : 0);
+  }
+
+  const panel = (text) => (labels ? BUTTON_ROOM + text : 32);
+  const end = right + captionWidth + (files ? panel(s.files) : 0) + (changes ? panel(s.changes) : 0);
+  const room = s.width - end - reach - CLEAR;
+  if (labels && BUTTON_ROOM + s.full <= room) return { right: end, width: BUTTON_ROOM + s.full, compact: false };
+  if (BUTTON_ROOM + s.short <= room) return { right: end, width: BUTTON_ROOM + s.short, compact: true };
+  return null;
+}

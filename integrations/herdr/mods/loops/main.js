@@ -1,9 +1,14 @@
 // Loops for Herdr, on any layout, stock main included, with no layout of its
-// own: "<n> loops" in the middle of the status bar, set as the status bar
-// sets its own words, for the focused session's open loops; nothing at all at
-// none. It sits fixed in the status bar's column and follows it as the
-// window, zoom or layout changes. A click opens the list; while it shows, a
-// click does nothing.
+// own: a "<n> loops" button for the focused session's open loops; nothing at
+// all at none. On a layout with Herdr's tab strip (sheet-tabs, as main has),
+// it sits at the strip's right, just left of Files and Changes, drawn as they
+// are: an icon and its words, muted, lit under the pointer, selected while the
+// list shows. Where they show only their icons, or its words would reach the
+// tabs, it shows only the count; where even that would, it goes. Elsewhere it
+// sits in the middle of a status bar (workspace-status), or just above the
+// window's bottom edge. It stays fixed there and follows the window, zoom,
+// layout and tabs as they change. A click opens the list; while it shows, a
+// click closes it.
 //
 // The list opens where the command palette does, as the palette looks and
 // works: Herdr's popup frame, its search box (focused, filtering the loops as
@@ -12,49 +17,54 @@
 // a row closes the list and pastes that loop into the terminal's prompt,
 // without sending it; ⌘⌫ (Ctrl+Backspace elsewhere) dismisses the selected
 // loop, as × does, and the list stays open until none are left. Esc or a
-// click outside closes it. The status bar's words stay while it shows.
-// `loops.toggle` opens or closes it too, for a key binding in keys.json.
+// click outside closes it. `loops.toggle` opens or closes it too, for a key
+// binding in keys.json.
 //
 // It starts once per layout, from the palette's "Loops" (mod.open), and comes
 // back with that layout and on each start. One mod, four copies: what
 // mod.open opens, which opens the kept window and goes; the kept window,
-// empty and 0 by 0, which places the words and opens the list; the words;
-// and the list. Herdr opens a keyed window
-// where it was last dropped, whatever `at` says, so the words' window has no
-// key: the kept window puts it where it belongs each time.
+// empty and 0 by 0, which places the button and opens the list; the button;
+// and the list. Herdr opens a keyed window where it was last dropped, whatever
+// `at` says, so the button's window has no key: the kept window puts it where
+// it belongs each time. A mod can't measure text, so the kept window also
+// draws, unseen, the strip's tab names and the button's and panels' words, as
+// the strip sets them, and reads their widths off their layout.
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
-import { terminals, agents, panes, spaces, focused, theme, hc, run, props, settings, checking, layout, window, openOverlay, closeOverlay, nextCommand } from "herdr";
-import { resolveCurrentTerminal, partitionLoops, formatAge, ageStage } from "./logic.js";
+import { terminals, agents, panes, spaces, focused, theme, hc, run, props, settings, checking, layout, shared, window, openOverlay, closeOverlay, nextCommand } from "herdr";
+import { resolveCurrentTerminal, partitionLoops, formatAge, ageStage, tabLead, tabLabel, buttonInStrip, BUTTON_ROOM } from "./logic.js";
 
 const MOD = "loops";
-// The window that places the words: kept, so it comes back on each start
-// (and when its layout shows again), with no frame and nothing in it.
+// The window that places the button: kept, so it comes back on each start
+// (and when its layout shows again), with no frame and nothing to see.
 const KEEPER = { mod: MOD, kind: "window", key: MOD, keep: true, frame: "none", props: { kept: true } };
-// The words, in the status bar's type (workspace-status: 11.8px, in a
-// bar with a 1px top border), in the middle of the status bar (28px where the
-// layout doesn't say), or this far above the window's bottom where it is
-// hidden. Herdr makes no window smaller than 48px either way, and lays a
-// smaller one's content out at its top left, so the words' window is at
-// least that big, kept inside Herdr's, the words placed in it where they
-// belong.
-const WORDS = { size: 11.8, width: 96 };
+// The button, as sheet-tabs draws Files and Changes: 28px tall, 9px in, a
+// 14px icon 6px from its words at 12.5px, 7px corners (BUTTON_ROOM in all
+// besides the words).
+const BUTTON = { height: 28, pad: 9, icon: 14, gap: 6, size: 12.5, radius: 7 };
+// sheet-tabs' strip lines its buttons up in a row this tall at its bottom.
+const STRIP_ROW = 35;
+// Without the strip: a status bar's height where the layout doesn't say, and
+// how far above the window's bottom the button sits without a status bar.
 const STATUS = 28;
 const BOTTOM = 8;
+// Herdr makes no window smaller than 48px either way, and lays a smaller
+// one's content out at its top left, so the button's window is at least that
+// big, kept inside Herdr's, the button placed in it where it belongs.
 const SMALLEST = 48;
 // The list, as the command palette: its width and place (centered across the
 // window, this far down), padding (less below, where the last row's own
 // height already leaves room), search box height, row height, and as many
 // rows as it shows before scrolling.
 const LIST = { width: 620, top: 60, pad: 18, bottom: 12, search: 36, row: 32, shown: 10 };
-// How often the words' place is checked against the window and layout.
+// How often the button's place is checked against the window and layout.
 const FOLLOW = 500;
-// A press on the words this soon after the list closed is the one that closed it.
+// A press on the button this soon after the list closed is the one that closed it.
 const JUST_CLOSED = 400;
 
-// The kept windows, by the name each gives the words and list it opens; and
-// loops dismissed but not yet gone from their label, shared so the words'
+// The kept windows, by the name each gives the button and list it opens; and
+// loops dismissed but not yet gone from their label, shared so the button's
 // count drops at once too.
 const keepers = new Map();
 let named = 0;
@@ -84,6 +94,9 @@ function zoom() {
 
 const plural = (n) => `${n} ${n === 1 ? "loop" : "loops"}`;
 
+// A text's key among the measured, medium where it is set in medium weight.
+const measureKey = (text, medium) => `${medium ? "m" : "n"}:${text}`;
+
 // The path from the layout's root to the first node `match` accepts.
 function pathTo(node, match, trail = []) {
   if (!node || typeof node !== "object") return null;
@@ -96,72 +109,66 @@ function pathTo(node, match, trail = []) {
   return null;
 }
 
-// How far in a node at the end of `path` sits from the window's left and
-// right: across each row on the way, the fixed-width blocks shown before and
-// after it, with their dividers.
-function insets(path) {
+function findNode(node, id) {
+  const path = pathTo(node, (n) => n.id === id);
+  return path ? path[path.length - 1] : null;
+}
+
+// How far in a node at the end of `path` sits from the window's left, right
+// and top: across each row on the way, the fixed-width nodes shown before and
+// after it, and down each column, those above it, with their dividers.
+function frame(path) {
   let left = 0;
   let right = 0;
+  let top = 0;
   for (let i = 0; i < path.length - 1; i++) {
-    const row = path[i];
-    if (row.type !== "row") continue;
-    const divider = row.divider?.width ?? 0;
+    const parent = path[i];
+    if (parent.type !== "row" && parent.type !== "column") continue;
+    const divider = parent.divider?.width ?? 0;
     let before = true;
-    for (const sibling of row.children ?? []) {
+    for (const sibling of parent.children ?? []) {
       if (sibling === path[i + 1]) {
         before = false;
         continue;
       }
       if (sibling.hidden || typeof sibling.size?.px !== "number") continue;
-      if (before) left += sibling.size.px + divider;
-      else right += sibling.size.px + divider;
+      const room = sibling.size.px + divider;
+      if (parent.type === "column") top += before ? room : 0;
+      else if (before) left += room;
+      else right += room;
     }
   }
-  return { left, right };
+  return { left, right, top };
 }
 
-// Herdr's window, in the px a mod is written in, with the status bar: its
-// height (0 where hidden) and the middle of its column, which runs under the
-// terminals and any open Files or Changes panel, right of the sidebar; the
-// whole window where the layout has no status bar. Null where the window
-// can't be measured.
+// Herdr's window, in the px a mod is written in; null where it can't be measured.
 function screen() {
-  let size;
   try {
-    size = globalThis.window.viewport_size();
+    const size = globalThis.window.viewport_size();
+    const z = zoom();
+    return { width: size.width / z, height: size.height / z, z };
   } catch {
     return null;
   }
-  const z = zoom();
-  const width = size.width / z;
-  const height = size.height / z;
-  let middle = width / 2;
-  let status = STATUS;
-  try {
-    const bar = pathTo(layout(), (n) => n.id === "status" || n.content?.mod === "workspace-status");
-    if (bar) {
-      const node = bar[bar.length - 1];
-      status = node.hidden ? 0 : typeof node.size?.px === "number" ? node.size.px : STATUS;
-      const { left, right } = insets(bar);
-      if (left + right < width) middle = left + (width - left - right) / 2;
-    }
-  } catch {}
-  return { width, height, z, middle, status, statusTop: height - status };
 }
 
-export default class LoopsPill extends View {
+export default class LoopsButton extends View {
   init(_props, cx) {
     this.hoveredKey = null;
-    // The kept window's state: the words and list it opened, where it put
-    // the words and for how many loops, and when the list last closed.
-    this.wordsId = null;
+    // The kept window's state: the button and list it opened, where it put
+    // the button, when the list last closed, the widths it measured, and the
+    // copies waiting to hear the list opened or closed.
+    this.buttonId = null;
     this.list = null;
     this.placed = null;
     this.listClosedAt = 0;
-    // The words' own state: whether the press under way began with the list
+    this.widths = new Map();
+    this.measured = false;
+    this.waiting = [];
+    // The button's own state: whether the press under way began with the list
     // showing.
     this.pressOpen = false;
-    // The words' and the list's: the kept window that opened them.
+    // The button's and the list's: the kept window that opened them.
     this.from = null;
     try { this.firstSeen = JSON.parse(localStorage.getItem("loops.firstSeen") ?? "{}"); } catch { this.firstSeen = {}; }
     if (!this.firstSeen || typeof this.firstSeen !== "object" || Array.isArray(this.firstSeen)) this.firstSeen = {};
@@ -172,7 +179,7 @@ export default class LoopsPill extends View {
     const p = props() ?? {};
     // mod.open shows the overlay mod.json describes: this reopens as the kept
     // window, replacing one already open.
-    if (!p.kept && !p.words && !p.popup) {
+    if (!p.kept && !p.button && !p.popup) {
       this.bootstrap = true;
       cx.timer.after(0, () => {
         const id = openOverlay(KEEPER);
@@ -180,12 +187,21 @@ export default class LoopsPill extends View {
       });
       return;
     }
-    if (p.words || p.popup) {
-      this.from = keepers.get(p.words ?? p.popup) ?? null;
+    if (p.button || p.popup) {
+      this.from = keepers.get(p.button ?? p.popup) ?? null;
       // Its kept window gone, as when the mod was reloaded: nothing to show.
       if (!this.from) {
         cx.timer.after(0, () => closeOverlay(p.overlay));
         return;
+      }
+      // The button shows whether the list does.
+      if (p.button) {
+        cx.spawn(async (loopCx) => {
+          for (;;) {
+            await this.from.next();
+            loopCx.notify();
+          }
+        });
       }
       // The list's search box, as the palette's: it takes the keyboard as the
       // list opens (and again a moment later, as the palette does).
@@ -217,17 +233,10 @@ export default class LoopsPill extends View {
           loopCx.notify();
         }
       });
-      // The words now; back in place whenever the window or layout changes;
-      // back if Herdr closed them; gone while there are no loops.
-      cx.timer.after(0, () => this.place());
-      cx.timer.every(FOLLOW, () => {
-        const s = screen();
-        if (!s) return;
-        const count = this.loops(Date.now()).current.length;
-        const moved = this.placedKey(s) !== this.placed?.key;
-        const shown = Boolean(this.wordsId);
-        if (moved || shown !== count > 0) this.place();
-      });
+      // The button goes where it belongs once the words it is placed by are
+      // measured, and back there whenever the window or layout changes; back
+      // if Herdr closed it; gone while there are no loops.
+      cx.timer.every(FOLLOW, (tickCx) => this.follow(tickCx));
     }
 
     if (!this.name) {
@@ -243,15 +252,16 @@ export default class LoopsPill extends View {
     }
   }
 
-  // The words and list go with their kept window, so a reload or a layout
+  // The button and list go with their kept window, so a reload or a layout
   // switch leaves none; the kept window hears when either goes.
   async close() {
     if (this.name) {
       if (this.list) closeOverlay(this.list);
-      if (this.wordsId) closeOverlay(this.wordsId);
+      if (this.buttonId) closeOverlay(this.buttonId);
       this.list = null;
-      this.wordsId = null;
+      this.buttonId = null;
       keepers.delete(this.name);
+      this.tell();
       return;
     }
     const p = props() ?? {};
@@ -270,44 +280,164 @@ export default class LoopsPill extends View {
     if (p.popup && keeper.list === p.overlay) {
       keeper.list = null;
       keeper.listClosedAt = Date.now();
+      keeper.tell();
     }
-    if (p.words && keeper.wordsId === p.overlay) keeper.wordsId = null;
+    if (p.button && keeper.buttonId === p.overlay) keeper.buttonId = null;
   }
 
-  placedKey(s) {
-    return [s.width, s.height, s.z, s.middle, s.status].join(",");
+  // Wakes the copies waiting for the list to open or close.
+  tell() {
+    const waiting = this.waiting;
+    this.waiting = [];
+    for (const wake of waiting) wake();
   }
 
-  // Opens the words in the middle of the status bar (or just above the
-  // window's bottom where it is hidden), in place of the ones open; with no
-  // loops, only closes those, so nothing sits there.
-  place() {
+  next() {
+    return new Promise((wake) => this.waiting.push(wake));
+  }
+
+  // A text's width as the strip draws it, at 12.5px; an estimate where it
+  // isn't measured yet, noted in `unmeasured`.
+  width(text, medium = false) {
+    const measured = this.widths.get(measureKey(text, medium));
+    if (typeof measured === "number") return measured;
+    this.unmeasured = true;
+    return text.length * 7.5;
+  }
+
+  // The words the button is placed by: the shown space's tab names, the
+  // shown one's in medium as the strip sets it, Files and Changes, and the
+  // button's own, for `n` loops.
+  texts(n) {
+    const out = [["Files", false], ["Changes", false], [plural(n), false], [String(n), false]];
+    const space = spaces().find((s) => s.active);
+    const allPanes = panes();
+    for (const tab of space?.tabs ?? []) out.push([tabLabel(tab, tabLead(tab.id, allPanes)), tab.active]);
+    return out;
+  }
+
+  // Those words, unseen and out of the window's way, each reporting its width.
+  renderMeasures(n) {
+    const keys = new Set();
+    const items = [];
+    for (const [text, medium] of this.texts(n)) {
+      const key = measureKey(text, medium);
+      if (keys.has(key)) continue;
+      keys.add(key);
+      items.push(
+        div()
+          .id(`measure-${key}`)
+          .absolute()
+          .top(0)
+          .left(0)
+          .whitespace_nowrap()
+          .text_size(BUTTON.size)
+          .when(medium, (el) => el.font_medium())
+          .on_size_change(({ width }, sizeCx) => {
+            this.widths.set(key, width / zoom());
+            this.measured = true;
+            this.follow(sizeCx);
+          })
+          .child(text)
+      );
+    }
+    for (const key of this.widths.keys()) if (!keys.has(key)) this.widths.delete(key);
+    return div().id("measures").opacity(0).children(items);
+  }
+
+  // Where the button goes now: the window's spot, size and props; null for
+  // nowhere, with no loops or no room; undefined where the window can't be
+  // measured.
+  where() {
     const s = screen();
-    if (!s) return;
-    const count = this.loops(Date.now()).current.length;
-    const previous = this.wordsId;
-    this.placed = { key: this.placedKey(s) };
-    if (count === 0) {
-      this.wordsId = null;
-      if (previous) closeOverlay(previous);
+    if (!s) return undefined;
+    const n = this.loops(Date.now()).current.length;
+    if (n === 0) return null;
+    let root = null;
+    try { root = layout(); } catch {}
+    const strip = pathTo(root, (node) => node.content?.mod === "sheet-tabs" && !node.hidden);
+    return strip ? this.inStrip(s, root, strip, n) : this.inBar(s, root, n);
+  }
+
+  // Just left of the strip's Files and Changes, in line with them.
+  inStrip(s, root, path, n) {
+    const node = path[path.length - 1];
+    const box = frame(path);
+    const height = typeof node.size?.px === "number" ? node.size.px : 46;
+    const space = spaces().find((sp) => sp.active);
+    const allPanes = panes();
+    const tabs = (space?.tabs ?? []).map((tab) => {
+      const lead = tabLead(tab.id, allPanes);
+      return { active: tab.active, text: this.width(tabLabel(tab, lead), tab.active), icon: Boolean(lead?.program?.icon), zoomed: Boolean(tab.zoomed), status: tab.status };
+    });
+    const spot = buttonInStrip({
+      width: s.width - box.left - box.right,
+      zoom: s.z,
+      window: window(),
+      trafficLights: root?.traffic_lights,
+      sidebar: findNode(root, "sidebar"),
+      panels: shared("workspace.panels"),
+      tabs,
+      files: this.width("Files"),
+      changes: this.width("Changes"),
+      full: this.width(plural(n)),
+      short: this.width(String(n)),
+    });
+    if (!spot) return null;
+    const width = Math.max(spot.width, SMALLEST);
+    const right = s.width - box.right - spot.right;
+    const top = Math.max(0, box.top + height - SMALLEST);
+    const inset = box.top + height - (STRIP_ROW + BUTTON.height) / 2 - top;
+    return { x: Math.round((right - width) * s.z), y: Math.round(top * s.z), width, inset, align: "end", compact: spot.compact };
+  }
+
+  // In the middle of a status bar, or as tall a bar just above the window's
+  // bottom edge.
+  inBar(s, root, n) {
+    let middle = s.width / 2;
+    let bar = { top: s.height - BOTTOM - STATUS, height: STATUS };
+    const path = pathTo(root, (node) => node.id === "status" || node.content?.mod === "workspace-status");
+    if (path) {
+      const node = path[path.length - 1];
+      const status = typeof node.size?.px === "number" ? node.size.px : STATUS;
+      if (!node.hidden) bar = { top: s.height - status, height: status };
+      const { left, right } = frame(path);
+      if (left + right < s.width) middle = left + (s.width - left - right) / 2;
+    }
+    const width = Math.max(BUTTON_ROOM + this.width(plural(n)), SMALLEST);
+    const center = Math.min(Math.max(middle, width / 2), s.width - width / 2);
+    const top = Math.min(Math.max(bar.top + bar.height / 2 - SMALLEST / 2, 0), s.height - SMALLEST);
+    const inset = bar.top + (bar.height - BUTTON.height) / 2 - top;
+    return { x: Math.round((center - width / 2) * s.z), y: Math.round(top * s.z), width, inset, align: "center", compact: false };
+  }
+
+  // Opens the button where it belongs, in place of the one open, once the
+  // words it is placed by are measured; with no loops or no room, only
+  // closes that one.
+  follow(cx) {
+    if (checking()) return;
+    this.unmeasured = false;
+    const want = this.where();
+    if (want === undefined) return;
+    if (this.unmeasured && this.measured) {
+      cx?.notify();
       return;
     }
-    // The bar the words sit in: the status bar itself, or one as tall above
-    // the window's bottom.
-    const bar = s.status > 0 ? { top: s.statusTop, height: s.status } : { top: s.height - BOTTOM - STATUS, height: STATUS };
-    const width = Math.max(WORDS.width, SMALLEST);
-    const height = Math.max(bar.height, SMALLEST);
-    const center = Math.min(Math.max(s.middle, width / 2), s.width - width / 2);
-    const windowTop = Math.min(Math.max(bar.top + bar.height / 2 - height / 2, 0), s.height - height);
-    this.wordsId = openOverlay({
-      mod: MOD,
-      kind: "window",
-      frame: "none",
-      width,
-      height,
-      at: { x: Math.round((center - width / 2) * s.z), y: Math.round(windowTop * s.z) },
-      props: { words: this.name, inset: bar.top - windowTop, bar: bar.height },
-    });
+    const key = want ? JSON.stringify(want) : null;
+    if (key === this.placed && Boolean(this.buttonId) === Boolean(want)) return;
+    this.placed = key;
+    const previous = this.buttonId;
+    this.buttonId = want
+      ? openOverlay({
+          mod: MOD,
+          kind: "window",
+          frame: "none",
+          width: want.width,
+          height: SMALLEST,
+          at: { x: want.x, y: want.y },
+          props: { button: this.name, inset: want.inset, align: want.align, compact: want.compact },
+        })
+      : null;
     if (previous) closeOverlay(previous);
   }
 
@@ -350,6 +480,7 @@ export default class LoopsPill extends View {
     this.list = null;
     this.listClosedAt = Date.now();
     closeOverlay(list);
+    this.tell();
   }
 
   // Opens the list where the command palette opens: a popup in Herdr's frame,
@@ -366,6 +497,7 @@ export default class LoopsPill extends View {
       at: { x: Math.round(((s.width - width) / 2) * s.z), y: Math.round(LIST.top * s.z) },
       props: { popup: this.name },
     });
+    this.tell();
   }
 
   // Closes the list and puts `item`'s text in the terminal's prompt, by way of
@@ -421,44 +553,49 @@ export default class LoopsPill extends View {
       .child(svg("mods/pane/close.svg").size(11));
   }
 
-  // The words, set as the status bar sets its "commands": a bar as tall as
-  // the status bar with its 1px top border's room, the words in its middle,
-  // dim, with no hover, cursor or tooltip. They stay put: every
-  // press on their window is stopped, so Herdr never drags it. A click opens
-  // the list; one while it shows (or that just closed it, as a press outside
-  // a popup does) does nothing.
-  renderWords(t, current) {
+  // The button, as the strip draws Files and Changes: muted, lit under the
+  // pointer, selected while the list shows, and the count alone where
+  // `compact`, its words then in a tooltip. Its window keeps it where the
+  // kept window put it, at its right edge (in the strip) or in its middle.
+  // It stays put: every press on its window is stopped, so Herdr never drags
+  // it. A click opens the list; one while it shows (or that just closed it,
+  // as a press outside a popup does) does nothing more.
+  renderButton(t, n, { on = false, compact = false, inset = 0, align = "end" } = {}) {
     const keeper = this.from;
-    const p = props() ?? {};
     return div()
-      .id("words-room")
+      .id("button-room")
       .size_full()
       .flex()
-      .justify_center()
       .items_start()
-      .pt(p.inset ?? 0)
+      .when(align === "center", (el) => el.justify_center())
+      .when(align !== "center", (el) => el.justify_end())
+      .pt(inset)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .child(
         h_flex()
-          .id("words-bar")
-          .h(p.bar ?? STATUS)
-          .pt(1)
+          .id("loops-button")
+          .h(BUTTON.height)
+          .px(BUTTON.pad)
+          .gap(BUTTON.gap)
+          .flex_none()
           .items_center()
-          .child(
-            div()
-              .id("loops-words")
-              .text_size(WORDS.size)
-              .text_color(t.dim)
-              .on_mouse_down("left", () => {
-                this.pressOpen = Boolean(keeper.list) || Date.now() - keeper.listClosedAt < JUST_CLOSED;
-              })
-              .on_click(() => {
-                const open = this.pressOpen;
-                this.pressOpen = false;
-                if (!open) keeper.openList();
-              })
-              .child(plural(current.length))
-          )
+          .rounded(BUTTON.radius)
+          .text_size(BUTTON.size)
+          .when(on, (el) => el.bg(t.selected))
+          .text_color(on ? t.foreground : t.muted)
+          .hover((s) => s.bg(t.hover))
+          .accessibility_label(plural(n))
+          .when(compact, (el) => el.tooltip(plural(n)))
+          .on_mouse_down("left", () => {
+            this.pressOpen = Boolean(keeper?.list) || Date.now() - (keeper?.listClosedAt ?? 0) < JUST_CLOSED;
+          })
+          .on_click(() => {
+            const open = this.pressOpen;
+            this.pressOpen = false;
+            if (!open) keeper?.openList();
+          })
+          .child(svg("mods/loops/loops.svg").size(BUTTON.icon))
+          .child(compact ? String(n) : plural(n))
       );
   }
 
@@ -564,14 +701,19 @@ export default class LoopsPill extends View {
 
   render() {
     const p = props() ?? {};
-    // The kept window, and what mod.open opens, are empty.
-    if (this.bootstrap || this.name || ((p.words || p.popup) && !this.from)) return div();
-    const t = theme();
+    // What mod.open opens is empty; so is the kept window, but for the words
+    // it measures, unseen.
+    if (this.bootstrap || ((p.button || p.popup) && !this.from)) return div();
     const { current, currentRaw, currentEntries } = this.loops(Date.now());
+    if (this.name) return this.renderMeasures(current.length);
+    const t = theme();
     if (p.popup) return this.renderList(t, current, currentRaw, currentEntries);
-    if (current.length === 0) return div();
-    if (p.words) return this.renderWords(t, current);
-    // A check renders this: the words, as they show.
-    return div().text_size(WORDS.size).text_color(t.dim).child(plural(current.length));
+    if (p.button) {
+      if (current.length === 0) return div();
+      return this.renderButton(t, current.length, { on: Boolean(this.from.list), compact: Boolean(p.compact), inset: p.inset ?? 0, align: p.align });
+    }
+    // A check renders this: the button as it shows, and the words measured.
+    const n = Math.max(current.length, 1);
+    return div().child(this.renderButton(t, n)).child(this.renderMeasures(n));
   }
 }
