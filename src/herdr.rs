@@ -19,10 +19,11 @@ macro_rules! mod_file {
 }
 
 /// The mod's runtime files, as `integrations/herdr/mods/loops/` has them.
-pub const FILES: [(&str, &str); 7] = [
+pub const FILES: [(&str, &str); 8] = [
     mod_file!("main.js"),
     mod_file!("logic.js"),
     mod_file!("mod.json"),
+    mod_file!("loops.svg"),
     mod_file!("arc-1.svg"),
     mod_file!("arc-2.svg"),
     mod_file!("arc-3.svg"),

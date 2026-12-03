@@ -62,7 +62,7 @@ herdr-app do mod.open '{"name":"loops"}'
 
 Or open `Loops` from the command palette (Cmd+Shift+P on macOS, Ctrl+Shift+P on Linux). Run either command again after upgrading loops, and `loops herdr uninstall` to remove the mod.
 
-The status bar shows `<n> loops` for the focused session. Click it for a searchable list: Enter pastes a loop into the prompt without sending it, and Cmd+Backspace or its `×` dismisses it. Each loop's ring fills as it waits, turning amber after a day and coral after three. Bind `loops.toggle` to a key to open the list from the keyboard.
+A `<n> loops` button at the top right, beside Files and Changes, counts the focused session's open loops. Click it for a searchable list: Enter pastes a loop into the prompt without sending it, and Cmd+Backspace or its `×` dismisses it. Each loop's ring fills as it waits, turning amber after a day and coral after three. Bind `loops.toggle` to a key to open the list from the keyboard.
 
 ## How it works
 

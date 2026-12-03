@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseLoops, parseLoopEntries, formatAge, ageStage, resolveCurrentTerminal, partitionLoops } from "../integrations/herdr/mods/loops/logic.js";
+import { parseLoops, parseLoopEntries, formatAge, ageStage, resolveCurrentTerminal, partitionLoops, tabLead, tabLabel, buttonInStrip } from "../integrations/herdr/mods/loops/logic.js";
 
 test("parseLoops and parseLoopEntries handle strings and {t, at} objects", () => {
   assert.deepEqual(parseLoops('[" First ", "", {"t":"Second","at":1700}, 42, null]'), ["First", "Second"]);
@@ -76,4 +76,73 @@ test("partitionLoops separates current vs live others, ignores finished, and app
   const resOpt = partitionLoops(terminals, agents, panes, "rig/t3", opt, now);
   assert.equal(resOpt.total, 3);
   assert.deepEqual(resOpt.current, [{ address: "rig/t3", index: 0, text: "12-31 rule", at: null }]);
+});
+
+test("tabLead and tabLabel name a tab as sheet-tabs does", () => {
+  const claude = { name: "Claude Code", key: "claude", agent: true, icon: "icons/claude.svg" };
+  const zsh = { name: "zsh", key: "shell", agent: false, icon: "icons/shell.svg" };
+  const panes = [
+    { pane: "p1", tab: "tb1", terminal: "t1", title: "~/code", program: zsh },
+    { pane: "p2", tab: "tb1", terminal: "t2", title: "✳ Fix the login bug", program: claude },
+    { pane: "p3", tab: "tb2", terminal: "t3", title: "~/code/loops", program: zsh },
+  ];
+  assert.equal(tabLead("tb1", panes).pane, "p2");
+  assert.equal(tabLead("tb2", panes).pane, "p3");
+  assert.equal(tabLead("tb9", panes), undefined);
+
+  // Unnamed, an agent's tab follows its live title, without its status glyph.
+  assert.equal(tabLabel({ name: "1", named: false }, panes[1]), "Fix the login bug");
+  // A name the person gave stays.
+  assert.equal(tabLabel({ name: "login", named: true }, panes[1]), "login");
+  // A title that's a path or the terminal's address tells nothing.
+  assert.equal(tabLabel({ name: "1", named: false }, { ...panes[1], title: "~/code/loops" }), "Claude Code");
+  assert.equal(tabLabel({ name: "1", named: false }, { ...panes[1], title: "t2" }), "Claude Code");
+  // A shell's tab takes its program's name, or "Terminal" with none.
+  assert.equal(tabLabel({ name: "2", named: false }, panes[2]), "zsh");
+  assert.equal(tabLabel({ name: "2", named: false }, undefined), "Terminal");
+});
+
+test("buttonInStrip puts the button just left of Files and Changes, clear of the tabs", () => {
+  const mac = { platform: "macos", titlebar: "none", fullscreen: true, buttons: false };
+  const tab = (text, more = {}) => ({ active: false, text, icon: true, zoomed: false, status: null, ...more });
+  const strip = (width, tabs, more = {}) =>
+    buttonInStrip({
+      width,
+      zoom: 1,
+      window: mac,
+      trafficLights: [12, 16],
+      sidebar: { id: "sidebar", size: { px: 268 } },
+      tabs,
+      files: 27,
+      changes: 51,
+      full: 43,
+      short: 7,
+      ...more,
+    });
+
+  // Wide: in line with Files (9 + 14 + 6 + 27 + 9) and Changes (89), 12px in.
+  assert.deepEqual(strip(1529, [tab(268, { active: true, status: "done" }), tab(55, { status: "idle" })]), { right: 166, width: 81, compact: false });
+
+  // Tabs reaching toward it: the count alone, then nothing.
+  assert.deepEqual(strip(700, [tab(120, { active: true }), tab(160)]), { right: 166, width: 45, compact: true });
+  assert.equal(strip(800, [tab(100, { active: true }), tab(100), tab(100), tab(100), tab(100)]), null);
+
+  // Files and Changes showing only their icons: the count alone, beside them.
+  assert.deepEqual(strip(300, [tab(40, { active: true })]), { right: 76, width: 45, compact: true });
+  // No room for them at all: none for the button either.
+  assert.equal(strip(200, [tab(40, { active: true })]), null);
+
+  // Without Files and Changes: at the strip's right end.
+  assert.deepEqual(strip(600, [tab(50, { active: true })], { panels: [] }), { right: 12, width: 81, compact: false });
+
+  // The window's own buttons, on Windows, come after them.
+  const windows = { platform: "windows", titlebar: "none", fullscreen: false, buttons: true };
+  assert.deepEqual(strip(1000, [tab(50, { active: true })], { window: windows }), { right: 282, width: 81, compact: false });
+
+  // With the sidebar hidden, the tabs start past the traffic lights and the button that shows it.
+  const hidden = { window: { ...mac, fullscreen: false }, sidebar: { id: "sidebar", hidden: true, size: { px: 268 } } };
+  const one = [tab(50, { active: true })];
+  assert.deepEqual(strip(521, one, hidden), { right: 166, width: 81, compact: false });
+  assert.deepEqual(strip(520, one, hidden), { right: 166, width: 45, compact: true });
+  assert.equal(strip(484, one, hidden), null);
 });
