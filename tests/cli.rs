@@ -172,6 +172,7 @@ fn help_describes_each_command() {
             "clear",
             "mcp",
             "setup",
+            "upgrade",
             "herdr install",
             "herdr uninstall",
             "--terminal <id>",

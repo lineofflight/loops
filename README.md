@@ -24,13 +24,15 @@ cargo install --git https://github.com/lineofflight/loops
 
 `loops --help` lists the commands.
 
+loops updates itself: `loops mcp` looks for a new release once a day, and `loops upgrade` looks now. Set `LOOPS_NO_UPDATE=1` to turn the daily check off. Homebrew's copy is left to `brew upgrade loops`.
+
 ## Adding it to an agent
 
 ```
 loops setup
 ```
 
-This adds loops to Claude Code, Codex and Antigravity, whichever are on your `PATH`, and installs the Herdr mod if you have Herdr. Run it again after upgrading loops to update the mod and the Antigravity plugin; it leaves alone what's already set up.
+This adds loops to Claude Code, Codex and Antigravity, whichever are on your `PATH`, and installs the Herdr mod if you have Herdr. Run again, it leaves alone what's already set up. An upgrade updates the mod and the Antigravity plugin with it; after `brew upgrade loops`, run `loops setup` for that.
 
 Other agents that run stdio MCP servers take the same command, `loops mcp`. The server tells the agent when to use it, so there's nothing to add to your `AGENTS.md`.
 

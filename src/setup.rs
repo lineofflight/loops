@@ -1,7 +1,9 @@
 //! `loops setup`: adds loops to each agent on PATH, Claude Code, Codex
 //! and Antigravity, and the Herdr mod when Herdr is here, one line each.
 //! Run again, it changes nothing. A target that fails says why, and the
-//! rest still run.
+//! rest still run. `loops setup --refresh`, which `loops upgrade` runs
+//! with the new binary, updates only the mod and the plugin, where
+//! they're installed.
 
 use crate::herdr;
 use serde_json::Value;
@@ -15,6 +17,16 @@ pub enum Outcome {
     SetUp,
     AlreadySetUp,
     NotFound,
+}
+
+/// What a target is asked to do.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// Add loops, unless it's there.
+    Setup,
+    /// After an upgrade, update what is installed, never adding loops
+    /// where it isn't: someone who removed it keeps it removed.
+    Refresh,
 }
 
 macro_rules! agy_file {
@@ -46,10 +58,10 @@ type Target = (&'static str, fn() -> Result<Outcome, String>, &'static str);
 const TARGETS: [Target; 4] = [
     ("Claude Code", claude, ""),
     ("Codex", codex, ""),
-    ("Antigravity", agy, ""),
+    ("Antigravity", || agy(Mode::Setup), ""),
     (
         "Herdr",
-        herdr::setup,
+        || herdr::setup(Mode::Setup),
         r#"; open it once on each layout you use: herdr-app do mod.open '{"name":"loops"}'"#,
     ),
 ];
@@ -69,6 +81,17 @@ pub fn run() -> bool {
         }
     }
     ok
+}
+
+/// Updates the Antigravity plugin and the Herdr mod where they're
+/// installed, to this binary's, saying nothing but what failed; false if
+/// either did. Claude Code and Codex only point at `loops mcp`, so they
+/// need nothing. The live mod isn't reloaded: Herdr loads the new files
+/// the next time it opens it.
+pub fn refresh() -> bool {
+    let agy = agy(Mode::Refresh).map_err(|e| eprintln!("Antigravity: failed: {e}"));
+    let herdr = herdr::setup(Mode::Refresh).map_err(|e| eprintln!("Herdr: failed: {e}"));
+    agy.is_ok() && herdr.is_ok()
 }
 
 /// Prints a line to stdout, a reader that went away aside.
@@ -190,8 +213,9 @@ fn codex_has_loops(bin: &Path) -> Result<bool, String> {
 }
 
 /// Antigravity: the plugin built in, installed and enabled, unless the
-/// installed one is the same and enabled already.
-fn agy() -> Result<Outcome, String> {
+/// installed one is the same and enabled already. A refresh updates only
+/// an enabled one, as installing would enable one turned off.
+fn agy(mode: Mode) -> Result<Outcome, String> {
     let Some(bin) = on_path("agy") else {
         return Ok(Outcome::NotFound);
     };
@@ -202,6 +226,9 @@ fn agy() -> Result<Outcome, String> {
         .as_array()
         .and_then(|plugins| plugins.iter().find(|plugin| plugin["name"] == "loops"));
     let enabled = plugin.is_some_and(|plugin| plugin["enabled"] == true);
+    if mode == Mode::Refresh && !enabled {
+        return Ok(Outcome::NotFound);
+    }
     let current = plugin
         .and_then(|plugin| plugin["path"].as_str())
         .is_some_and(|dir| same_files(Path::new(dir), &AGY_FILES));

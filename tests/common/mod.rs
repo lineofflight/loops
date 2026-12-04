@@ -1,6 +1,7 @@
 //! A `loops` binary run with its own home, no Herdr or agent session of
-//! the user's, and a mock `hc` in place of Herdr's: the prototype's, which
-//! keeps every terminal's labels in a JSON file.
+//! the user's, a mock `hc` in place of Herdr's, the prototype's, which
+//! keeps every terminal's labels in a JSON file, and `loops mcp`'s daily
+//! upgrade turned off.
 
 #![allow(dead_code)]
 
@@ -188,6 +189,7 @@ impl Env {
             .env("HOME", self.home())
             .env("HC_BIN", self.hc())
             .env("STATE_FILE", self.state_file())
+            .env("LOOPS_NO_UPDATE", "1")
             .env_remove("HC_TERMINAL_ID");
         for var in XDG.iter().chain(&loops::store::SESSION_VARS) {
             cmd.env_remove(var);

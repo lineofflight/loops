@@ -6,6 +6,8 @@
 # per run's workspace, and never touches Herdr: HC_TERMINAL_ID is unset
 # and blanked for it, and so are the agents' session ids, since a
 # scaffold seeds a run's ledger before its session has one.
+# LOOPS_NO_UPDATE keeps it from starting its daily upgrade, which could
+# replace target/debug/loops.
 #
 # Usage: scripts/eval.sh [claude plugin eval options...]
 #
@@ -39,15 +41,17 @@ cargo build --quiet --manifest-path "$root/Cargo.toml" --bin loops
 # whose only server is this binary. Named loops, with a server named
 # loops, its tools are mcp__plugin_loops_loops__*, as the graders expect.
 # Server and scaffolds both run its bin/loops, which keeps its ledgers in
-# the throwaway state and never reaches the user's Herdr terminal: a
-# scaffold gets none of this script's environment, and finds it beside
-# itself. Run as no agent session, both keep the run's workspace's ledger.
+# the throwaway state, never reaches the user's Herdr terminal and never
+# upgrades itself: a scaffold gets none of this script's environment, and
+# finds it beside itself. Run as no agent session, both keep the run's
+# workspace's ledger.
 mkdir -p "$work/plugin/.claude-plugin" "$work/plugin/bin"
 printf '{"name": "loops", "version": "0.0.0"}\n' >"$work/plugin/.claude-plugin/plugin.json"
 cat >"$work/plugin/bin/loops" <<EOF
 #!/bin/sh
 exec env -u CLAUDE_CODE_SESSION_ID -u ANTIGRAVITY_CONVERSATION_ID -u CODEX_THREAD_ID \\
-  XDG_STATE_HOME='$work/state' HC_TERMINAL_ID= HC_BIN=false '$root/target/debug/loops' "\$@"
+  XDG_STATE_HOME='$work/state' HC_TERMINAL_ID= HC_BIN=false LOOPS_NO_UPDATE=1 \\
+  '$root/target/debug/loops' "\$@"
 EOF
 chmod +x "$work/plugin/bin/loops"
 printf '{"mcpServers": {"loops": {"command": "%s", "args": ["mcp"]}}}\n' \
