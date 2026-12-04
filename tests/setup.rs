@@ -1,4 +1,4 @@
-//! `loops setup`, run with its own home, no `XDG_*` variables, and mock
+//! `loops setup`, and `loops setup --refresh`, run with its own home, no `XDG_*` variables, and mock
 //! agent CLIs on PATH that keep what they're told in that home, the way
 //! the real ones do theirs, so nothing of the user's agents, Herdr or
 //! ledgers is read or written.
@@ -531,6 +531,110 @@ fn herdr_reports_a_failed_check() {
             env.mod_dir().display()
         )
     );
+}
+
+/// `loops setup --refresh`, as `loops upgrade` runs it with the new
+/// binary, having succeeded without a word.
+fn refresh(env: &Env) {
+    let out = env.command(&["--refresh"]).output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(
+        out.stdout.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(out.stderr.is_empty(), "{}", stderr(&out));
+}
+
+#[test]
+fn a_refresh_adds_loops_nowhere() {
+    let env = Env::with(&["claude", "codex", "agy", "herdr-app"]);
+    fs::create_dir_all(env.herdr_home()).unwrap();
+    refresh(&env);
+    assert!(snapshot(&env.home()).is_empty());
+    assert!(snapshot(&env.path("tmp")).is_empty());
+    assert!(env.calls("claude").is_empty());
+    assert!(env.calls("codex").is_empty());
+    assert_eq!(env.calls("agy"), ["plugin list --json"]);
+    assert!(env.calls("herdr-app").is_empty());
+}
+
+#[test]
+fn a_refresh_updates_the_installed_mod_and_plugin() {
+    let env = Env::with(&["claude", "codex", "agy", "herdr-app"]);
+    env.ok();
+    fs::write(env.mod_dir().join("main.js"), "an older mod").unwrap();
+    fs::write(
+        env.agy_plugin().join("plugin.json"),
+        "{\"version\":\"0.0.1\"}",
+    )
+    .unwrap();
+    let calls = |env: &Env| ["claude", "codex", "agy", "herdr-app"].map(|name| env.calls(name));
+    let before = calls(&env);
+    refresh(&env);
+    assert_mod_installed(&env);
+    assert_agy_installed(&env);
+    let [claude, codex, agy, herdr] = calls(&env);
+    assert_eq!([&claude, &codex], [&before[0], &before[1]]);
+    let agy = &agy[before[2].len()..];
+    assert_eq!(agy.len(), 3, "{agy:?}");
+    assert_eq!(agy[0], "plugin list --json");
+    assert!(agy[1].starts_with("plugin install "), "{agy:?}");
+    assert_eq!(
+        herdr[before[3].len()..],
+        [format!("check {}", env.mod_dir().display())]
+    );
+
+    // Current, they're left as they are.
+    let unchanged = snapshot(&env.home());
+    refresh(&env);
+    assert_eq!(snapshot(&env.home()), unchanged);
+}
+
+#[test]
+fn a_refresh_leaves_a_disabled_plugin_and_a_linked_mod_alone() {
+    let env = Env::with(&["agy", "herdr-app"]);
+    env.ok();
+    fs::remove_file(env.agy_plugin().with_file_name(".loops-enabled")).unwrap();
+    fs::write(env.agy_plugin().join("plugin.json"), "an older plugin").unwrap();
+    let checkout = env.path("checkout");
+    fs::create_dir_all(&checkout).unwrap();
+    fs::write(checkout.join("main.js"), "the checkout's").unwrap();
+    fs::remove_dir_all(env.mod_dir()).unwrap();
+    std::os::unix::fs::symlink(&checkout, env.mod_dir()).unwrap();
+    let agy = env.calls("agy").len();
+    let herdr = env.calls("herdr-app").len();
+    refresh(&env);
+    assert_eq!(
+        fs::read_to_string(env.agy_plugin().join("plugin.json")).unwrap(),
+        "an older plugin"
+    );
+    assert!(!env.agy_plugin().with_file_name(".loops-enabled").exists());
+    assert_eq!(env.calls("agy")[agy..], ["plugin list --json"]);
+    assert_eq!(fs::read_link(env.mod_dir()).unwrap(), checkout);
+    assert_eq!(
+        fs::read_to_string(checkout.join("main.js")).unwrap(),
+        "the checkout's"
+    );
+    assert_eq!(env.calls("herdr-app").len(), herdr);
+}
+
+#[test]
+fn a_refresh_says_what_failed() {
+    let env = Env::new();
+    env.mock("herdr-app", "echo 'error: bad mod' >&2\nexit 1");
+    env.put_on_path("herdr-app", "herdr-app");
+    fs::create_dir_all(env.mod_dir()).unwrap();
+    let out = env.command(&["--refresh"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "Herdr: failed: herdr-app check failed for {}: error: bad mod\n",
+            env.mod_dir().display()
+        )
+    );
+    assert!(out.stdout.is_empty());
 }
 
 #[test]

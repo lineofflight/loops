@@ -1,6 +1,6 @@
 //! The `loops` command line, as the Python prototype had it, plus an
 //! agent session's own ledger, a workspace's outside Herdr, `loops mcp`,
-//! `loops setup` and `loops herdr`.
+//! `loops setup`, `loops upgrade` and `loops herdr`.
 
 use loops::ledger;
 use loops::store::{self, Error, Store};
@@ -8,7 +8,7 @@ use std::io::Write;
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const USAGE: &str = "Usage: loops [--terminal <id>] [list [--json] | add <text>... | done <idx-or-match>... | clear | mcp | setup | herdr install | herdr uninstall]";
+const USAGE: &str = "Usage: loops [--terminal <id>] [list [--json] | add <text>... | done <idx-or-match>... | clear | mcp | setup | upgrade | herdr install | herdr uninstall]";
 
 const HELP: &str = "
 Commands:
@@ -18,6 +18,7 @@ Commands:
   clear                   Close them all
   mcp                     Serve these as MCP tools over stdio
   setup                   Add loops to the agents found here, and the Herdr mod
+  upgrade                 Install the latest release, as mcp does daily
   herdr install           Install or update the Herdr mod
   herdr uninstall         Remove the Herdr mod
 
@@ -84,13 +85,18 @@ fn run(argv: &[String]) -> u8 {
         None => ("list", &[][..]),
     };
 
-    // The agents' configs and the Herdr mod's files, which no ledger has
-    // a part in.
-    if cmd == "setup" {
-        if !args.is_empty() {
-            return usage();
-        }
-        return if loops::setup::run() { 0 } else { 1 };
+    // The agents' configs, the Herdr mod's files and the binary, which no
+    // ledger has a part in. `setup --refresh` is for `upgrade` to run with
+    // the new binary, so it stays out of the help.
+    let ok = match (cmd, args) {
+        ("setup", []) => Some(loops::setup::run()),
+        ("setup", [flag]) if flag == "--refresh" => Some(loops::setup::refresh()),
+        ("upgrade", []) => Some(loops::upgrade::run()),
+        ("setup" | "upgrade", _) => return usage(),
+        _ => None,
+    };
+    if let Some(ok) = ok {
+        return if ok { 0 } else { 1 };
     }
     if cmd == "herdr" {
         let result = match args {
@@ -123,6 +129,7 @@ fn run(argv: &[String]) -> u8 {
         ),
     };
     if cmd == "mcp" {
+        loops::upgrade::check_daily();
         return match loops::mcp::serve(open) {
             Ok(()) => 0,
             Err(e) => failed(Error {

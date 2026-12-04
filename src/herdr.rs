@@ -1,9 +1,10 @@
 //! The Herdr mod, built into the binary: `loops herdr install` writes its
 //! runtime files to Herdr's home and checks them with `herdr-app`, and
 //! `loops herdr uninstall` removes them. `loops setup` installs it the
-//! same way when Herdr is here. None reads a ledger or calls `hc`.
+//! same way when Herdr is here, and `loops setup --refresh` updates it
+//! when installed. None reads a ledger or calls `hc`.
 
-use crate::setup::{Outcome, on_path, same_files, say};
+use crate::setup::{Mode, Outcome, on_path, same_files, say};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -74,14 +75,18 @@ pub fn install() -> Result<(), String> {
 }
 
 /// For `loops setup`: the mod installed when `herdr-app` is on PATH or
-/// Herdr's home exists, unless the mod there is already this one or a
-/// link, which is left alone.
-pub fn setup() -> Result<Outcome, String> {
+/// Herdr's home exists, or for a refresh, when it's there already, unless
+/// the mod there is already this one or a link, which is left alone.
+pub fn setup(mode: Mode) -> Result<Outcome, String> {
     let home = home()?;
-    if !home.exists() && herdr_app().is_none() {
+    let dir = home.join("mods").join("loops");
+    let found = match mode {
+        Mode::Setup => home.exists() || herdr_app().is_some(),
+        Mode::Refresh => fs::symlink_metadata(&dir).is_ok(),
+    };
+    if !found {
         return Ok(Outcome::NotFound);
     }
-    let dir = home.join("mods").join("loops");
     if is_symlink(&dir) || same_files(&dir, &FILES) {
         return Ok(Outcome::AlreadySetUp);
     }

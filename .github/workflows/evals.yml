@@ -27,6 +27,8 @@ jobs:
     timeout-minutes: 30
     env:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      # No daily upgrade from loops mcp, as scripts/eval.sh says too.
+      LOOPS_NO_UPDATE: "1"
       LOOPS_EVAL_OUT: ${{ github.workspace }}/target/evals/${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - name: Skip the evals
