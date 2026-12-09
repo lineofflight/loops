@@ -5,15 +5,22 @@ mod common;
 use common::Env;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, ChildStdin, ChildStdout, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+
+/// What Claude Code calls itself to its servers.
+const CLAUDE_CODE: &str = "claude-code";
 
 struct Server {
     child: Child,
-    stdin: ChildStdin,
+    /// None once the agent has hung up.
+    stdin: Option<ChildStdin>,
     stdout: BufReader<ChildStdout>,
     next: u64,
-    /// What `initialize` answered.
+    /// What `initialize` answered, or `server/discover`.
     info: Value,
+    /// What the agent sends beside every request, when it sends no
+    /// `initialize`.
+    meta: Value,
 }
 
 impl Server {
@@ -23,6 +30,48 @@ impl Server {
 
     /// Started by the agent session `session`, when given.
     fn start_as(env: &Env, terminal: Option<&str>, session: Option<&str>) -> Server {
+        Server::initialized_by("test", env, terminal, session)
+    }
+
+    /// Started by the agent that calls itself `client`, with `initialize`.
+    fn initialized_by(
+        client: &str,
+        env: &Env,
+        terminal: Option<&str>,
+        session: Option<&str>,
+    ) -> Server {
+        let mut server = Server::spawn(env, terminal, session);
+        server.info = server.request(
+            "initialize",
+            json!({
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": { "name": client, "version": "0" },
+            }),
+        );
+        server.send(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
+        server
+    }
+
+    /// Started as Claude Code 2.1.340 starts it: `server/discover` and no
+    /// `initialize`, who it is beside every request.
+    fn discovered_by(
+        client: &str,
+        env: &Env,
+        terminal: Option<&str>,
+        session: Option<&str>,
+    ) -> Server {
+        let mut server = Server::spawn(env, terminal, session);
+        server.meta = json!({
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientInfo": { "name": client, "version": "0" },
+            "io.modelcontextprotocol/clientCapabilities": {},
+        });
+        server.info = server.request("server/discover", json!({}));
+        server
+    }
+
+    fn spawn(env: &Env, terminal: Option<&str>, session: Option<&str>) -> Server {
         let mut command = env.command(terminal, &env.work().join("sub"));
         if let Some(session) = session {
             command.env("CLAUDE_CODE_SESSION_ID", session);
@@ -33,36 +82,31 @@ impl Server {
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
-        let stdin = child.stdin.take().unwrap();
+        let stdin = child.stdin.take();
         let stdout = BufReader::new(child.stdout.take().unwrap());
-        let mut server = Server {
+        Server {
             child,
             stdin,
             stdout,
             next: 1,
             info: Value::Null,
-        };
-        server.info = server.request(
-            "initialize",
-            json!({
-                "protocolVersion": "2025-06-18",
-                "capabilities": {},
-                "clientInfo": { "name": "test", "version": "0" },
-            }),
-        );
-        server.send(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
-        server
+            meta: json!({}),
+        }
     }
 
     fn send(&mut self, message: &Value) {
-        writeln!(self.stdin, "{message}").unwrap();
-        self.stdin.flush().unwrap();
+        let stdin = self.stdin.as_mut().unwrap();
+        writeln!(stdin, "{message}").unwrap();
+        stdin.flush().unwrap();
     }
 
     /// The result of `method`, skipping any notification before it.
-    fn request(&mut self, method: &str, params: Value) -> Value {
+    fn request(&mut self, method: &str, mut params: Value) -> Value {
         let id = self.next;
         self.next += 1;
+        for (name, value) in self.meta.as_object().unwrap() {
+            params["_meta"][name] = value.clone();
+        }
         self.send(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
         loop {
             let mut line = String::new();
@@ -91,6 +135,27 @@ impl Server {
         );
         let text = result["content"][0]["text"].as_str().unwrap().to_string();
         (text, result["isError"] == true)
+    }
+
+    /// Returns once the server has answered another request, by when it
+    /// has done all that the ones before set off.
+    fn settle(&mut self) {
+        self.request("tools/list", json!({}));
+    }
+
+    /// The agent closes the server's stdin, and the server ends.
+    fn hang_up(mut self) {
+        self.stdin = None;
+        assert!(self.child.wait().unwrap().success());
+    }
+
+    /// The agent sends the server `signal`, its stdin still open, and
+    /// the server ends.
+    fn stop(mut self, signal: &str) {
+        let pid = self.child.id().to_string();
+        let sent = Command::new("kill").args([signal, &pid]).status().unwrap();
+        assert!(sent.success());
+        assert!(self.child.wait().unwrap().success(), "{signal}");
     }
 }
 
@@ -285,4 +350,193 @@ fn antigravity_names_the_conversation_beside_each_call() {
     );
     assert_eq!(env.session_file("agy-sub"), None);
     assert_eq!(env.mirror("t8k").unwrap()["session"], "agy-1");
+}
+
+const S: &str = "5e55-10";
+const T: Option<&str> = Some("t8k");
+
+#[test]
+fn when_the_agent_hangs_up_its_session_s_loops_leave_the_terminal() {
+    let env = Env::new();
+    let mut server = Server::start_as(&env, T, Some(S));
+    server.call("add", json!({ "items": ["Pick A or B", "Parked: evals"] }));
+    assert_eq!(env.label_texts("t8k"), ["Pick A or B", "Parked: evals"]);
+    let file = env.session_file(S);
+    server.hang_up();
+    assert_eq!(env.label("t8k"), None);
+    assert_eq!(env.mirror("t8k"), None);
+    // The file keeps them, and the session's first call once resumed
+    // brings them back.
+    assert_eq!(env.session_file(S), file);
+    let mut server = Server::start_as(&env, T, Some(S));
+    assert_eq!(env.label("t8k"), None);
+    assert_eq!(
+        server.call("list", json!({})),
+        ("1. Pick A or B\n2. Parked: evals\n".into(), false)
+    );
+    assert_eq!(env.label_texts("t8k"), ["Pick A or B", "Parked: evals"]);
+    assert_eq!(env.mirror("t8k").unwrap()["session"], S);
+}
+
+#[test]
+fn a_signal_ends_it_as_hanging_up_does() {
+    let env = Env::new();
+    for signal in ["-TERM", "-HUP", "-INT"] {
+        let mut server = Server::start_as(&env, T, Some(S));
+        assert_eq!(
+            server.call("add", json!({ "items": ["Pick A or B"] })),
+            ("1. Pick A or B\n".into(), false)
+        );
+        assert_eq!(env.label_texts("t8k"), ["Pick A or B"]);
+        server.stop(signal);
+        assert_eq!(env.label("t8k"), None, "{signal}");
+        assert_eq!(env.mirror("t8k"), None, "{signal}");
+        assert_eq!(env.session_file(S).unwrap()["loops"][0]["t"], "Pick A or B");
+    }
+}
+
+#[test]
+fn a_session_named_in_a_call_leaves_the_terminal_too() {
+    let env = Env::new();
+    // As Antigravity runs it, and Codex when it passes the terminal on.
+    let mut server = Server::start(&env, T);
+    for id in ["codex-1", "codex-2"] {
+        let meta = json!({ "threadId": id });
+        server.call_with("add", json!({ "items": [id] }), meta);
+    }
+    assert_eq!(env.label_texts("t8k"), ["codex-2"]);
+    server.hang_up();
+    assert_eq!(env.label("t8k"), None);
+    assert_eq!(env.mirror("t8k"), None);
+    for id in ["codex-1", "codex-2"] {
+        assert_eq!(env.session_file(id).unwrap()["loops"][0]["t"], id);
+    }
+}
+
+#[test]
+fn a_terminal_s_own_ledger_stays_when_the_agent_hangs_up() {
+    let env = Env::new();
+    // No session: the label is the ledger, not a mirror of one.
+    let mut server = Server::start(&env, T);
+    server.call("add", json!({ "items": ["On the label"] }));
+    server.hang_up();
+    assert_eq!(env.label_texts("t8k"), ["On the label"]);
+}
+
+#[test]
+fn a_label_another_session_took_over_is_left_alone_at_the_end() {
+    let env = Env::new();
+    let mut server = Server::start_as(&env, T, Some(S));
+    server.call("add", json!({ "items": ["Pick A or B"] }));
+    env.session("next", T, &["add", "Theirs"]);
+    let mirror = env.mirror("t8k");
+    server.hang_up();
+    assert_eq!(env.label_texts("t8k"), ["Theirs"]);
+    assert_eq!(env.mirror("t8k"), mirror);
+    assert_eq!(env.session_file(S).unwrap()["loops"][0]["t"], "Pick A or B");
+}
+
+#[test]
+fn a_hand_off_since_its_last_call_stays_for_the_next_session() {
+    let env = Env::new();
+    let mut server = Server::start_as(&env, T, Some(S));
+    server.call("add", json!({ "items": ["Pick A or B"] }));
+    // Handed over by another session, from another terminal.
+    env.session(
+        "another",
+        Some("rig/t3"),
+        &["--terminal", "t8k", "add", "Review the PR"],
+    );
+    server.hang_up();
+    // It is nobody's yet: the session keeps its own, and no more.
+    assert_eq!(env.label_texts("t8k"), ["Review the PR"]);
+    assert_eq!(env.mirror("t8k"), None);
+    let file = env.session_file(S).unwrap();
+    assert_eq!(file["loops"].as_array().unwrap().len(), 1);
+    assert_eq!(file["loops"][0]["t"], "Pick A or B");
+    assert_eq!(env.session("next", T, &["list"]), "1. Review the PR\n");
+}
+
+#[test]
+fn a_dismissal_since_its_last_call_holds_when_the_session_is_resumed() {
+    let env = Env::new();
+    let mut server = Server::start_as(&env, T, Some(S));
+    server.call("add", json!({ "items": ["Pick A or B", "Parked: evals"] }));
+    env.dismiss_all_but("t8k", &["Parked: evals"]);
+    server.hang_up();
+    assert_eq!(env.label("t8k"), None);
+    assert_eq!(env.mirror("t8k"), None);
+    let file = env.session_file(S).unwrap();
+    assert_eq!(file["loops"].as_array().unwrap().len(), 1);
+    assert_eq!(file["loops"][0]["t"], "Parked: evals");
+    assert_eq!(env.session(S, T, &["list"]), "1. Parked: evals\n");
+
+    // The last one dismissed leaves no file.
+    let mut server = Server::start_as(&env, T, Some(S));
+    server.call("list", json!({}));
+    env.dismiss_all_but("t8k", &[]);
+    server.hang_up();
+    assert_eq!(env.mirror("t8k"), None);
+    assert_eq!(env.session_file(S), None);
+}
+
+/// How an agent starts a server: with `initialize`, or with
+/// `server/discover` alone. Claude Code does either, by its version.
+type Start = fn(&str, &Env, Option<&str>, Option<&str>) -> Server;
+const STARTS: [Start; 2] = [Server::initialized_by, Server::discovered_by];
+
+#[test]
+fn started_by_claude_code_a_resumed_session_shows_its_loops_at_once() {
+    for start in STARTS {
+        let env = Env::new();
+        let mut server = Server::start_as(&env, T, Some(S));
+        server.call("add", json!({ "items": ["Pick A or B"] }));
+        server.hang_up();
+        assert_eq!(env.label("t8k"), None);
+
+        let mut server = start(CLAUDE_CODE, &env, T, Some(S));
+        server.settle();
+        assert_eq!(env.label_texts("t8k"), ["Pick A or B"]);
+        assert_eq!(env.mirror("t8k").unwrap()["session"], S);
+        // Having shown them, it takes them off again as it ends.
+        server.hang_up();
+        assert_eq!(env.label("t8k"), None);
+        assert_eq!(env.session_file(S).unwrap()["loops"][0]["t"], "Pick A or B");
+    }
+}
+
+#[test]
+fn started_by_claude_code_a_new_session_clears_what_another_left() {
+    for start in STARTS {
+        let env = Env::new();
+        // An earlier session, whose server never got to take them off.
+        env.session("earlier", T, &["add", "Pick A or B"]);
+        env.ok(T, &["add", "Call Hans"]);
+        let earlier = env.session_file("earlier");
+
+        let mut server = start(CLAUDE_CODE, &env, T, Some(S));
+        server.settle();
+        // Only what was handed over since is the new session's.
+        assert_eq!(env.label_texts("t8k"), ["Call Hans"]);
+        assert_eq!(env.mirror("t8k").unwrap()["session"], S);
+        assert_eq!(env.session_file("earlier"), earlier);
+    }
+}
+
+#[test]
+fn started_by_another_agent_it_loads_nothing_until_a_call() {
+    for start in STARTS {
+        let env = Env::new();
+        env.session(S, T, &["add", "Pick A or B"]);
+        let labels = env.state();
+        // An agent started from Claude Code's shell, in a terminal of its
+        // own, with the session id it inherited.
+        let mut server = start("antigravity-client", &env, Some("rig/t3"), Some(S));
+        server.settle();
+        assert_eq!(env.state(), labels);
+        assert_eq!(env.session_file(S).unwrap()["terminal"], "t8k");
+        // Nor has it a session to take off a terminal as it ends.
+        server.hang_up();
+        assert_eq!(env.state(), labels);
+    }
 }
