@@ -9,6 +9,8 @@
 //! the session last mirrored to it. A second label, `herdr.loops.mirror`,
 //! says which session that was and what it left, so the next session in
 //! the terminal takes what was handed over and none of the last one's.
+//! When the session's agent goes, `loops mcp` takes its loops off the
+//! label, and the file keeps them.
 //!
 //! With no session id, a person in a shell or an agent that gives none,
 //! the ledger is the terminal's label itself inside Herdr, and a local
@@ -213,15 +215,23 @@ fn read_label(terminal: &str) -> Result<Label, Error> {
 /// For `session`, the mirror beside it is replaced too; else it is left
 /// as it is, so the entries read as changed by someone else.
 fn write_label(terminal: &str, entries: &[Entry], session: Option<&str>) -> Result<(), Error> {
-    let (mut label, mut mirror) = (format!("{LABEL}="), format!("{MIRROR}="));
+    let mirror = session.map(|id| match entries {
+        [] => String::new(),
+        _ => json!({ "session": id, "loops": entries }).to_string(),
+    });
+    set_label(terminal, entries, mirror.as_deref())
+}
+
+/// Sets `terminal`'s label to `entries`, none removing it, and, when
+/// given, the mirror beside it to `mirror`, a blank one removing it.
+fn set_label(terminal: &str, entries: &[Entry], mirror: Option<&str>) -> Result<(), Error> {
+    let mut label = format!("{LABEL}=");
     if !entries.is_empty() {
         label += &ledger::serialize(entries);
-        mirror += &json!({ "session": session, "loops": entries }).to_string();
     }
+    let mirror = mirror.map(|mirror| format!("{MIRROR}={mirror}"));
     let mut args = vec!["label", terminal, &label];
-    if session.is_some() {
-        args.push(&mirror);
-    }
+    args.extend(mirror.as_deref());
     let out = hc(&args)?;
     if !out.status.success() {
         return Err(hc_failed(
@@ -415,6 +425,43 @@ impl Store {
             Store::Herdr { terminal } => Ok(read_label(terminal)?.loops),
             Store::Workspace { file, .. } => Ok(ledger::from_value(&read_json(file)?["loops"])),
         }
+    }
+
+    /// The session's agent has gone from its terminal: takes the session's
+    /// loops off the label there, while the file keeps them for when it
+    /// is resumed. A label that went to another session since is left
+    /// alone. Where the label changed since the session last wrote it,
+    /// what was dismissed leaves the file too, and what was added, a
+    /// hand-off, stays on the label, with no mirror, for the next
+    /// session there to adopt. Any other ledger stays as it is.
+    pub fn leave(&self) -> Result<(), Error> {
+        let Store::Session {
+            id,
+            file,
+            terminal: Some(terminal),
+        } = self
+        else {
+            return Ok(());
+        };
+        let label = read_label(terminal)?;
+        if label.session.as_deref() != Some(id) {
+            return Ok(());
+        }
+        let handed = ledger::merge(&[], &label.mirrored, &label.loops);
+        if label.loops != label.mirrored {
+            let saved = Saved::read(file)?;
+            // The label less the hand-off is what is left of the
+            // session's own.
+            let kept = ledger::merge(&label.loops, &handed, &[]);
+            let now = Saved {
+                loops: ledger::merge(&saved.loops, &label.mirrored, &kept),
+                terminal: saved.terminal.clone(),
+            };
+            if now != saved {
+                now.write(file, id)?;
+            }
+        }
+        set_label(terminal, &handed, Some(""))
     }
 
     /// Replaces the entries with `entries`. None leaves no label, and no

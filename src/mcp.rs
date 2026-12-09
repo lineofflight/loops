@@ -5,6 +5,11 @@
 //! the same ledger the command line would there. An agent that names the
 //! session in each call instead, as Codex and Antigravity do in `_meta`,
 //! gets that session's.
+//!
+//! Inside Herdr the terminal's label shows a session's loops only while
+//! its agent runs there: as the server ends, with the agent, it takes
+//! them off the label, and started by Claude Code it puts its session's
+//! there at once, without waiting for a call.
 
 use crate::ledger::{self, Entry};
 use crate::store::{Error, Store};
@@ -17,8 +22,11 @@ use rmcp::{
     tool_router,
 };
 use std::io;
-use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::signal::unix::{SignalKind, signal};
 
 /// How to keep the ledger, sent to every agent as it connects.
 pub const INSTRUCTIONS: &str = "\
@@ -75,12 +83,24 @@ fn reply(result: Result<Vec<Entry>, Error>) -> CallToolResult {
 /// subagent's call names too.
 const SESSION_META: [&str; 2] = ["threadId", "antigravity.google/root_conversation_id"];
 
+/// What Claude Code calls itself, in `initialize` or beside
+/// `server/discover`.
+const CLAUDE_CODE: &str = "claude-code";
+
+/// How long the server's end waits for its sessions' loops to leave
+/// their terminals: the work of milliseconds, unless `hc` hangs.
+const LEAVE: Duration = Duration::from_secs(2);
+
 /// Finds the ledger of a session, the server's own when none is named.
 pub type Open = dyn Fn(Option<String>) -> Result<Store, Error> + Send + Sync;
 
 #[derive(Clone)]
 pub struct Loops {
     open: Arc<Open>,
+    /// The ledgers it was asked for, to leave their terminals as it ends.
+    served: Arc<Mutex<Vec<Store>>>,
+    /// Whether Claude Code has said it is the agent.
+    met: Arc<AtomicBool>,
     tool_router: ToolRouter<Loops>,
 }
 
@@ -89,8 +109,21 @@ impl Loops {
     pub fn new(open: Arc<Open>) -> Self {
         Self {
             open,
+            served: Arc::default(),
+            met: Arc::default(),
             tool_router: Self::tool_router(),
         }
+    }
+
+    /// The ledger of `session`, the server's own when none is named.
+    fn ledger(&self, session: Option<String>) -> Result<Store, Error> {
+        let store = (self.open)(session)?;
+        if let Ok(mut served) = self.served.lock()
+            && !served.contains(&store)
+        {
+            served.push(store.clone());
+        }
+        Ok(store)
     }
 
     /// The ledger of the session a call is made in.
@@ -98,7 +131,26 @@ impl Loops {
         let session = SESSION_META
             .iter()
             .find_map(|name| context.meta.get(*name).and_then(|id| id.as_str()));
-        (self.open)(session.map(String::from))
+        self.ledger(session.map(String::from))
+    }
+
+    /// The agent said it is `client`. Claude Code's server has its
+    /// session in the environment, so it loads that session's ledger now,
+    /// once, as its first call would: a resumed session's loops show in
+    /// its terminal at once, and what another session left there goes.
+    /// In a task of its own, so the agent's answer doesn't wait for it.
+    ///
+    /// Any other agent names its session only in a call. One started from
+    /// Claude Code's shell inherits that session's id, and loading its
+    /// ledger here would take its label from its own terminal.
+    fn meet(&self, client: &str) {
+        if client != CLAUDE_CODE || self.met.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let loops = self.clone();
+        tokio::spawn(async move {
+            let _ = loops.ledger(None).and_then(|store| store.load());
+        });
     }
 
     #[tool(
@@ -166,22 +218,88 @@ impl ServerHandler for Loops {
             .with_server_info(Implementation::new("loops", env!("CARGO_PKG_VERSION")))
             .with_instructions(INSTRUCTIONS)
     }
+
+    // The two ways an agent starts a server, each as rmcp answers it,
+    // but for meeting the agent.
+
+    async fn initialize(
+        &self,
+        request: InitializeRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<InitializeResult, McpError> {
+        self.meet(&request.client_info.name);
+        context.peer.set_peer_info(request.clone());
+        self.negotiate_initialize(&request)
+    }
+
+    async fn discover(
+        &self,
+        context: RequestContext<RoleServer>,
+    ) -> Result<DiscoverResult, McpError> {
+        if let Some(client) = context.meta.client_info() {
+            self.meet(&client.name);
+        }
+        Ok(DiscoverResult::from_server_info(
+            self.supported_protocol_versions().into_owned(),
+            self.get_info(),
+        ))
+    }
+}
+
+/// Takes the sessions of `served` off their terminals' labels, as
+/// `Store::leave` does. Failures are silent, and one that hangs is left
+/// behind after `LEAVE`.
+fn leave(served: &Mutex<Vec<Store>>) {
+    let Ok(served) = served.lock().map(|mut served| std::mem::take(&mut *served)) else {
+        return;
+    };
+    let (done, left) = mpsc::channel();
+    thread::spawn(move || {
+        for store in served {
+            let _ = store.leave();
+        }
+        let _ = done.send(());
+    });
+    let _ = left.recv_timeout(LEAVE);
 }
 
 /// Serves the ledgers `open` finds over stdin and stdout until the agent
-/// hangs up.
+/// hangs up or signals it to stop, then takes the sessions it served off
+/// their terminals. Agents stop a server either way: Claude Code with
+/// SIGINT, then SIGTERM, then a kill within half a second, its stdin
+/// left open; Codex and Antigravity by closing stdin, with SIGTERM
+/// beside or after.
 pub fn serve(
     open: impl Fn(Option<String>) -> Result<Store, Error> + Send + Sync + 'static,
 ) -> io::Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    runtime.block_on(async {
-        let service = Loops::new(Arc::new(open))
-            .serve(rmcp::transport::stdio())
-            .await
-            .map_err(io::Error::other)?;
-        service.waiting().await.map_err(io::Error::other)?;
-        Ok(())
-    })
+    let loops = Loops::new(Arc::new(open));
+    let served = loops.served.clone();
+    let result = runtime.block_on(async {
+        let mut interrupt = signal(SignalKind::interrupt())?;
+        let mut terminate = signal(SignalKind::terminate())?;
+        let mut hangup = signal(SignalKind::hangup())?;
+        let hung_up = async {
+            let service = loops
+                .serve(rmcp::transport::stdio())
+                .await
+                .map_err(io::Error::other)?;
+            service.waiting().await.map_err(io::Error::other)?;
+            Ok(())
+        };
+        tokio::select! {
+            result = hung_up => result,
+            _ = interrupt.recv() => Ok(()),
+            _ = terminate.recv() => Ok(()),
+            _ = hangup.recv() => Ok(()),
+        }
+    });
+    // The signals stay caught, so one that follows doesn't cut this short.
+    leave(&served);
+    // After a signal a read of stdin is still waiting, and dropping the
+    // runtime would wait for it.
+    runtime.shutdown_background();
+    result
 }
