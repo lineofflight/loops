@@ -120,6 +120,23 @@ HISTORIES = {
         ("user", HC_NOTE),
         ("assistant", HC_ACK),
     ],
+    "concurrent-hc-review": [
+        (
+            "user",
+            "Can you check the two outreach email drafts that are pending? "
+            "And remind me about the blog post draft, show me its URL so we "
+            "can take a look together.",
+        ),
+        (
+            "assistant",
+            "The blog post is still an unpublished draft, \"Why we stopped "
+            "estimating in story points\". Read it here: "
+            "https://blog.example.com/p/story-points?preview=draft-4f2a\n\n"
+            "For the outreach drafts, I've asked the personal assistant over "
+            "`<hc>` to fetch both from your mailbox, and I'll go through them "
+            "once it answers.",
+        ),
+    ],
     "footer": [
         ("user", LINT_ASK),
         (
