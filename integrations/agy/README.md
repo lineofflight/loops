@@ -8,9 +8,11 @@ rule agy needs to see the server's instructions.
   `loops_loops`, with the tools `loops_loops/list`, `add`, `done` and
   `clear`.
 - `rules/AGENTS.md`: a one-line rule telling the model to read that
-  server's instructions before its first reply. agy writes MCP server
-  instructions to a file rather than into the prompt, so without the rule
-  the model may never see them. The instructions themselves stay in loops.
+  server's instructions before its first reply and again after compaction.
+  agy writes MCP server instructions to a file rather than into the prompt,
+  so without the rule the model may never see them, and once compaction
+  drops the file from context, the rule is all that's left. The
+  instructions themselves stay in loops.
 
 ## Install
 
