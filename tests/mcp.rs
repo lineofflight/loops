@@ -175,6 +175,7 @@ fn initialize_ships_the_loops_instructions() {
     for rule in [
         "Never add a newly received ask in the turn it was requested",
         "At the start of each new turn, look back to your last reply to the user, past any agent or background messages since",
+        "and at your answers to those. If any of them left an unanswered question, pending choice, parked idea, or follow-up you put off",
         "with the user's message on something else or an agent or background message arriving before the user replied, record it immediately: `list`, then `add`, before any other tool call or any reply",
         "until the user says they're on it, done with it, or dropping it",
         "Check current loops with `list` before updating, so items dismissed in the UI stay dropped",

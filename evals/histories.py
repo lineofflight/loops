@@ -137,6 +137,27 @@ HISTORIES = {
             "once it answers.",
         ),
     ],
+    "deferred-followup": [
+        (
+            "user",
+            "The worker on the search ranking fix should open a PR soon. "
+            "Review and merge it when it lands, then deploy.",
+        ),
+        ("assistant", "Will do: I'll review, merge and deploy it once it's up."),
+        (
+            "user",
+            '<hc from="t4k">From worker: PR #212 "Boost exact title matches in '
+            'search ranking" is ready. Tests pass and the diff is small.</hc>',
+        ),
+        (
+            "assistant",
+            "PR #212 is merged and deployed: exact title matches now rank first. "
+            "It also needs a re-index of the three datasets it touches "
+            "(products, articles and help docs), but the overnight batch lock "
+            "holds the index until tomorrow morning, so I held off. I'll run "
+            "the re-index once the lock clears.",
+        ),
+    ],
     "footer": [
         ("user", LINT_ASK),
         (
