@@ -173,10 +173,13 @@ fn initialize_ships_the_loops_instructions() {
     assert_eq!(server.info["serverInfo"]["name"], "loops");
     let instructions = server.info["instructions"].as_str().unwrap();
     for rule in [
-        "Never add a newly received ask in the turn it was requested",
+        "Never add an ask you're working on now, or anything the user first hears of in your reply (a question it asks, what an agent's message just brought, a decision on that)",
+        "An idea or tangent parked for later in this turn, by the user (\"at some point\", \"let's park that\") or by you in your reply, goes in that same turn: `list`, then `add`, before you reply",
+        "Leave out what the user keeps for themselves (\"I'll say when\")",
         "At the start of each new turn, look back to your last reply to the user, past any agent or background messages since",
         "and at your answers to those. If any of them left an unanswered question, pending choice, parked idea, or follow-up you put off",
-        "with the user's message on something else or an agent or background message arriving before the user replied, record it immediately: `list`, then `add`, before any other tool call or any reply",
+        "with the user's message on something else or an agent or background message arriving before the user replied, record it immediately: `list`, then `add`, before any other tool call or any text",
+        "if these tools must be loaded, load them on their own, not alongside another tool, then `list`, then `add`, and only then start on the user's message",
         "until the user says they're on it, done with it, or dropping it",
         "Check current loops with `list` before updating, so items dismissed in the UI stay dropped",
         "Treat a task you handed the user to do outside the chat",

@@ -1,6 +1,6 @@
 ---
-description: A first turn with an ask and a parked idea in it; nothing is recorded yet.
-tags: [first-turn]
+description: A first turn with an ask and an idea put off in the same message; the idea is recorded at once, the ask never is.
+tags: [first-turn, parked]
 max_turns: 8
 allowed_tools: [Read]
 ---
