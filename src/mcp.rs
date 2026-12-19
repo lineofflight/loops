@@ -32,12 +32,13 @@ use tokio::signal::unix::{SignalKind, signal};
 pub const INSTRUCTIONS: &str = "\
 Keep a ledger of open loops with this server's tools: questions the user hasn't answered, asks you parked or couldn't finish, and things waiting on the user or a background job. The ledger is where the user sees them, so never write an open loops footer or list (\"Still open\", \"Carried\" or the like) in your replies, even if earlier replies had one; move its items into the ledger instead.
 
-- Never add a newly received ask in the turn it was requested, nor anything the user puts off in that same message (\"later\", \"I'll say when\").
+- Never add an ask you're working on now, what an agent's message just brought, or a question your reply asks: those wait for the next turn.
+- An idea or tangent parked for later in this turn, by the user (\"at some point\", \"let's park that\") or by you in your reply, goes in that same turn: `list`, then `add`, before you reply. Leave out what the user keeps for themselves (\"I'll say when\").
 - At the start of each new turn, look back to your last reply to the user, past any agent or background messages since (an `<hc>` message, a task notification), and at your answers to those. If any of them left an unanswered question, pending choice, parked idea, or follow-up you put off, and this turn moves past it, with the user's message on something else or an agent or background message arriving before the user replied, record it immediately: `list`, then `add`, before any other tool call or any reply.
 - Treat a task you handed the user to do outside the chat (a message to send, a booking to fix, a draft or link to read) like an unanswered question, even with no question asked: until the user says they're on it, done with it, or dropping it, they may have missed it, so record it the same way.
 - Check current loops with `list` before updating, so items dismissed in the UI stay dropped. Also call `list` first in every turn that follows one which left loops in the ledger, even if you don't mean to change it. A loop you recorded that `list` no longer shows was dismissed: never add it back or ask about it again.
 - Name each item in a few words; don't re-ask it in full.
-- Leave out work already in hand (a running job, another agent on it) until it has been going for more than two hours; then record it once.
+- Leave out work already in hand (a running job, another agent on it, your next step once it reports) until it has been going for more than two hours; then record it once.
 - Leave out waits on a third party, however long (a support ticket, an email reply, a vendor's or partner's approval): nobody here can act on them yet.
 - Close an item with `done` once it's answered, done, or the user says to drop it. Close or update a background job's item in the turn its result lands.
 - Carry open items through compaction summaries and handoffs.";
@@ -163,7 +164,7 @@ impl Loops {
 
     #[tool(
         name = "add",
-        description = "Record open loops, a few words each: a question, pending choice, parked idea or follow-up you put off, from your last reply to the user or your answers to agent messages since, that this turn moves past, whether the user's message is on something else or an agent or background message (an `<hc>` message, a task notification) came first, a task you handed the user that they haven't confirmed, or something waiting on the user or a background job. Never one raised in this turn, anything the user put off in it, or a wait on a third party, such as a support ticket or an email reply. Ones already there are skipped. Returns the ledger."
+        description = "Record open loops, a few words each: a question, pending choice, parked idea or follow-up you put off, from your last reply to the user or your answers to agent messages since, that this turn moves past, whether the user's message is on something else or an agent or background message (an `<hc>` message, a task notification) came first, an idea parked for later in this turn, by the user or by you, a task you handed the user that they haven't confirmed, or something waiting on the user. Never the ask you're working on now, what an agent's message just brought, a question your reply asks, what the user keeps for themselves (\"I'll say when\"), work in hand (a job or another agent on it, your next step once it reports) for under two hours, or a wait on a third party, such as a support ticket or an email reply. Ones already there are skipped. Returns the ledger."
     )]
     async fn add(
         &self,
