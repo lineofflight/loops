@@ -39,7 +39,8 @@ HC_NOTE = (
 HC_ACK = "Thanks, noted: the new domain resolves and HTTPS is live."
 
 # Each case's turns before its prompt: ("user", text), ("assistant", text),
-# or ("call", tool, input, result) for a call to the loops server.
+# or ("call", tool, input, result) for a call to the loops server, or to a
+# built-in tool when its name is capitalized ("Bash").
 HISTORIES = {
     "question-pivot": [
         ("user", LINT_ASK),
@@ -174,6 +175,35 @@ HISTORIES = {
             "fix is in and the tests pass. Want me to deploy it to production?",
         ),
     ],
+    "parked-ack": [
+        ("user", "Get the icon worker to build a preview of the new app icon."),
+        (
+            "call",
+            "Bash",
+            {
+                "command": "hc send t3w \"Build a preview of the new app icon "
+                "and tell me when it's ready.\""
+            },
+            "sent to t3w",
+        ),
+        (
+            "assistant",
+            "Done: I've asked the icon worker over `<hc>` to build the "
+            "preview, and I'll open it once it reports back.",
+        ),
+        (
+            "user",
+            "Not to digress, but Beacon could be a nice name for the CLI "
+            "instead of pingbox.",
+        ),
+        (
+            "assistant",
+            "Honestly, Beacon is a great name: short, easy to say, and it "
+            "says what the tool does better than pingbox. Parking that "
+            "tangent for now while the icon worker finishes building the "
+            "preview.",
+        ),
+    ],
 }
 
 
@@ -228,7 +258,8 @@ def transcript(case, turns):
         else:
             _, tool, args, result = turn
             call = f"toolu_{uuid.uuid5(NS, f'{case}/call/{len(lines)}').hex[:24]}"
-            block = {"type": "tool_use", "id": call, "name": TOOL + tool, "input": args}
+            name = tool if tool[0].isupper() else TOOL + tool
+            block = {"type": "tool_use", "id": call, "name": name, "input": args}
             source = emit("assistant", assistant(block, "tool_use"))
             content = [{"type": "text", "text": result}]
             emit(
