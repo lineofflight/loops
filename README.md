@@ -68,12 +68,13 @@ A `<n> loops` button at the top right, beside Files and Changes, counts the focu
 
 ## How it works
 
-The agent records a loop when the conversation moves past a question or idea, and closes it once it's settled. Each agent session has its own ledger: resume the session, in Herdr or out, and its loops come back. A new session starts empty. Ledgers live under `~/.local/state/loops`, or `$XDG_STATE_HOME/loops` if set.
+The agent records a loop when the conversation moves past a question or idea, and closes it once it's settled. Each agent session has its own ledger: resume the session, in Herdr or out, and its loops come back. A new session starts empty. A Claude Code session moved to the background takes its loops along, and shows them in the tab you watch it from. Ledgers live under `~/.local/state/loops`, or `$XDG_STATE_HOME/loops` if set.
 
 Known gaps:
 
 - After `/clear` in Claude Code, loops stay with the old session until Claude Code restarts.
 - Without the `env_vars` line above, Codex doesn't show its loops in Herdr.
+- A Claude Code background job opened with `claude attach` shows its loops in no tab.
 
 ## Development
 
