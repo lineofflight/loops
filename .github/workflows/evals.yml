@@ -45,6 +45,15 @@ jobs:
         run: |
           curl -fsSL https://claude.ai/install.sh | bash
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      # The eval confines the shell that tab-loop's case runs loops from,
+      # and refuses every run where it can't. Ubuntu 24.04 keeps
+      # bubblewrap from its user namespaces unless told otherwise.
+      - name: Install the shell sandbox
+        if: env.ANTHROPIC_API_KEY != ''
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap socat
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       # A ceiling on what one run may spend, about four times a full run.
       - run: scripts/eval.sh --max-cost-usd 3
         if: env.ANTHROPIC_API_KEY != ''
