@@ -173,7 +173,7 @@ fn run(argv: &[String]) -> u8 {
             print(&ledger::numbered(&left));
             Ok(())
         }),
-        "clear" => store.save(&[]),
+        "clear" => store.clear(),
         _ => return usage(),
     };
     match result {

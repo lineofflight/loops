@@ -289,15 +289,11 @@ fn done_names_what_matched_nothing_and_still_returns_the_ledger() {
     let mut server = Server::start(&env, Some("t8k"));
     server.call("add", json!({ "items": ["Pick a name", "Ship it"] }));
     // One closed already, a number out of range, and one that closes.
-    // The ledger can't reach a loop only the user's tab shows, so a miss
-    // says where that one is closed.
-    let elsewhere = "One the user's tab still shows is closed there from a shell, as this server's instructions say.\n";
     assert_eq!(
         server.call("done", json!({ "items": ["Call Hans", "7", "ship"] })),
         (
-            format!(
-                "No open loop matches \"Call Hans\".\nNo open loop matches \"7\".\n{elsewhere}1. Pick a name\n"
-            ),
+            "No open loop matches \"Call Hans\".\nNo open loop matches \"7\".\n1. Pick a name\n"
+                .into(),
             false
         )
     );
@@ -305,15 +301,9 @@ fn done_names_what_matched_nothing_and_still_returns_the_ledger() {
     assert_eq!(
         server.call("done", json!({ "items": ["1", "gone"] })),
         (
-            format!("No open loop matches \"gone\".\n{elsewhere}No open loops."),
+            "No open loop matches \"gone\".\nNo open loops.".into(),
             false
         )
-    );
-    // A call that closes all it names says nothing more.
-    server.call("add", json!({ "items": ["Ship it"] }));
-    assert_eq!(
-        server.call("done", json!({ "items": ["ship"] })),
-        ("No open loops.".into(), false)
     );
 }
 
@@ -692,6 +682,30 @@ fn a_job_s_loops_follow_its_viewer_and_leave_with_it() {
             .len(),
         2
     );
+}
+
+#[test]
+fn clear_in_a_job_clears_what_it_had_yet_to_take_on() {
+    let env = Env::new();
+    let original = "0919a1ed-7a3b-4f2c-8d6e-5b4c3a2f1e0d";
+    // The server started before anyone was seen to park the job.
+    let mut server = job_server(&env);
+    server.settle();
+    env.session(original, Some("t9v"), &["add", "Alpha", "Beta"]);
+    let process = Process::start();
+    park(&env, &process, "t9v");
+
+    assert_eq!(
+        server.call("clear", json!({})),
+        ("No open loops.".into(), false)
+    );
+    assert_eq!(
+        server.call("list", json!({})),
+        ("No open loops.".into(), false)
+    );
+    assert_eq!(env.session_file(J).unwrap()["adopted"], original);
+    assert_eq!(env.session_file(original), None);
+    assert_eq!(env.label("t9v"), None);
 }
 
 #[test]

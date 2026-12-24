@@ -335,6 +335,73 @@ fn a_job_takes_on_what_the_label_left_of_the_original_s_loops() {
     assert_daemon_s_terminal_untouched(&env);
 }
 
+/// The job's state before its first turn, which names the original.
+fn moved(env: &Env) {
+    let state = json!({ "sessionId": J, "resumeSessionId": J, "movedFromSessionId": O });
+    fs::write(env.job_dir(JOB).join("state.json"), state.to_string()).unwrap();
+}
+
+#[test]
+fn a_job_not_yet_seen_to_be_shown_takes_on_what_the_label_left_too() {
+    let env = env();
+    // The original's four in `t9v`, two dismissed there since, and no
+    // record yet of who parked the job: only its state names the
+    // original, whose file names the terminal.
+    original(
+        &env,
+        Some("t9v"),
+        &["add", "Alpha", "Beta", "Gamma", "Delta"],
+    );
+    env.dismiss_all_but("t9v", &["Beta", "Delta"]);
+    moved(&env);
+
+    assert_eq!(job_ok(&env, &["list"]), "1. Beta\n2. Delta\n");
+    let file = env.session_file(J).unwrap();
+    assert_eq!(file["adopted"], O);
+    assert!(file.get("terminal").is_none());
+    assert_eq!(env.session_file(O), None);
+    // The terminal is not the job's yet, and stays as the original left
+    // it.
+    assert_eq!(env.label_texts("t9v"), ["Beta", "Delta"]);
+    assert_eq!(env.mirror("t9v").unwrap()["session"], O);
+    assert_daemon_s_terminal_untouched(&env);
+
+    // What is dismissed there before the job is seen there stays
+    // dropped as well.
+    env.dismiss_all_but("t9v", &["Beta"]);
+    let process = Process::start();
+    park(&env, &process, "t9v");
+    assert_eq!(job_ok(&env, &["list"]), "1. Beta\n");
+    assert_eq!(env.label_texts("t9v"), ["Beta"]);
+    assert_eq!(env.mirror("t9v").unwrap()["session"], J);
+}
+
+#[test]
+fn a_job_takes_on_the_original_s_file_where_its_terminal_can_t_be_read() {
+    let env = env();
+    original(&env, Some("t9v"), &["add", "Alpha", "Beta"]);
+    // The terminal closed since.
+    let mut state = env.state();
+    state.as_object_mut().unwrap().remove("t9v");
+    env.set_state(&state);
+    moved(&env);
+
+    assert_eq!(job_ok(&env, &["list"]), "1. Alpha\n2. Beta\n");
+    assert_eq!(env.session_file(J).unwrap()["adopted"], O);
+    assert_eq!(env.session_file(O), None);
+}
+
+#[test]
+fn clearing_a_job_s_loops_clears_what_it_had_yet_to_take_on() {
+    let env = env();
+    let _viewer = parked(&env);
+    assert_eq!(job_ok(&env, &["clear"]), "");
+    assert_eq!(job_ok(&env, &["list"]), "");
+    assert_eq!(env.session_file(J).unwrap()["adopted"], O);
+    assert_eq!(env.session_file(O), None);
+    assert_eq!(env.label("t9v"), None);
+}
+
 #[test]
 fn a_job_with_loops_already_takes_on_the_original_s_beside_them() {
     let env = env();

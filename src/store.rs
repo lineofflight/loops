@@ -438,8 +438,11 @@ impl Store {
                 // A session moved from another takes on that one's loops,
                 // once, as that one would read them now: with what was
                 // dismissed on its label since gone, and what was handed
-                // to it there. They move, so the other keeps none, and
-                // its file goes.
+                // to it there. That label is in the terminal the other
+                // last mirrored to, wherever this session is; if it
+                // can't be read, or went to another session, the file
+                // stands. They move, so the other keeps none, and its
+                // file goes.
                 let origin = origin
                     .as_ref()
                     .filter(|origin| saved.adopted.as_ref() != Some(*origin))
@@ -451,23 +454,36 @@ impl Store {
                     });
                 let mut ours = saved.loops.clone();
                 if let Some((origin, theirs)) = &origin {
-                    let theirs = Saved::read(theirs)?.loops;
-                    let theirs = match &label {
-                        Some(label) if label.session.as_ref() == Some(*origin) => {
-                            ledger::merge(&theirs, &label.mirrored, &label.loops)
-                        }
-                        _ => theirs,
+                    let theirs = Saved::read(theirs)?;
+                    let shown = theirs
+                        .terminal
+                        .as_deref()
+                        .and_then(|terminal| read_label(terminal).ok())
+                        .filter(|label| label.session.as_ref() == Some(*origin));
+                    let theirs = match shown {
+                        Some(label) => ledger::merge(&theirs.loops, &label.mirrored, &label.loops),
+                        None => theirs.loops,
                     };
                     ours = ledger::merge(&ours, &[], &theirs);
                 }
+                let adopted = origin
+                    .as_ref()
+                    .map(|(origin, _)| (*origin).clone())
+                    .or_else(|| saved.adopted.clone());
                 // What changed on the label since this session mirrored
-                // to it applies. Under another session's mirror, what
-                // that one left is its own and stays out of this ledger:
-                // only what was added since, a hand-off, joins. With no
-                // mirror, that is all of it.
+                // to it applies, and so does what changed since the
+                // session it took its loops from did: it may come to that
+                // one's terminal only after taking them on. Under any
+                // other session's mirror, what that one left is its own
+                // and stays out of this ledger: only what was added
+                // since, a hand-off, joins. With no mirror, that is all
+                // of it.
                 let loops = match &label {
                     None => ours,
-                    Some(label) if label.session.as_deref() == Some(id) => {
+                    Some(label)
+                        if label.session.as_deref() == Some(id)
+                            || (label.session.is_some() && label.session == adopted) =>
+                    {
                         ledger::merge(&ours, &label.mirrored, &label.loops)
                     }
                     Some(label) => {
@@ -488,10 +504,7 @@ impl Store {
                 let now = Saved {
                     loops,
                     terminal: terminal.clone().or_else(|| saved.terminal.clone()),
-                    adopted: origin
-                        .as_ref()
-                        .map(|(origin, _)| (*origin).clone())
-                        .or_else(|| saved.adopted.clone()),
+                    adopted,
                 };
                 if now == saved {
                     touch(file);
@@ -544,6 +557,14 @@ impl Store {
             }
         }
         set_label(terminal, &handed, Some(""))
+    }
+
+    /// Closes every entry, those the session had yet to take on from the
+    /// one it was moved from included: read first, they are taken on, so
+    /// none comes back at the next read.
+    pub fn clear(&self) -> Result<(), Error> {
+        self.load()?;
+        self.save(&[])
     }
 
     /// Replaces the entries with `entries`. None leaves no label, and no
