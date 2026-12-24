@@ -260,6 +260,30 @@ fn inside_herdr_it_keeps_the_terminal_s_label_and_honours_dismissals() {
 }
 
 #[test]
+fn done_names_what_matched_nothing_and_still_returns_the_ledger() {
+    let env = Env::new();
+    let mut server = Server::start(&env, Some("t8k"));
+    server.call("add", json!({ "items": ["Pick a name", "Ship it"] }));
+    // One closed already, a number out of range, and one that closes.
+    assert_eq!(
+        server.call("done", json!({ "items": ["Call Hans", "7", "ship"] })),
+        (
+            "No open loop matches \"Call Hans\".\nNo open loop matches \"7\".\n1. Pick a name\n"
+                .into(),
+            false
+        )
+    );
+    assert_eq!(env.label_texts("t8k"), ["Pick a name"]);
+    assert_eq!(
+        server.call("done", json!({ "items": ["1", "gone"] })),
+        (
+            "No open loop matches \"gone\".\nNo open loops.".into(),
+            false
+        )
+    );
+}
+
+#[test]
 fn a_failing_hc_is_a_tool_error_the_agent_reads() {
     let env = Env::new();
     let mut server = Server::start(&env, Some("gone"));

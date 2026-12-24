@@ -69,12 +69,19 @@ fn now() -> u64 {
 
 /// The ledger as the agent reads it after a call, or what went wrong.
 fn reply(result: Result<Vec<Entry>, Error>) -> CallToolResult {
+    reply_after("", result)
+}
+
+/// `reply`, with `note` ahead of the ledger: what a call has to say
+/// besides.
+fn reply_after(note: &str, result: Result<Vec<Entry>, Error>) -> CallToolResult {
     match result {
         Ok(entries) if entries.is_empty() => {
-            CallToolResult::success(vec![ContentBlock::text("No open loops.")])
+            CallToolResult::success(vec![ContentBlock::text(format!("{note}No open loops."))])
         }
         Ok(entries) => {
-            CallToolResult::success(vec![ContentBlock::text(ledger::numbered(&entries))])
+            let ledger = ledger::numbered(&entries);
+            CallToolResult::success(vec![ContentBlock::text(format!("{note}{ledger}"))])
         }
         Err(e) => CallToolResult::error(vec![ContentBlock::text(e.message)]),
     }
@@ -184,21 +191,28 @@ impl Loops {
 
     #[tool(
         name = "done",
-        description = "Close open loops once answered, done or dropped, each by its number in `list` or by text found in it. Returns the ledger."
+        description = "Close open loops once answered, done or dropped, each by its number in `list` or by text found in it. Returns the ledger, after a line for each that matched no open loop."
     )]
     async fn done(
         &self,
         Parameters(DoneArgs { items }): Parameters<DoneArgs>,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, McpError> {
-        Ok(reply(self.store(&context).and_then(|store| {
+        let mut missed = Vec::new();
+        let result = self.store(&context).and_then(|store| {
             let entries = store.load()?;
-            let left = ledger::done(&entries, &items);
+            let left;
+            (left, missed) = ledger::done(&entries, &items);
             if left != entries {
                 store.save(&left)?;
             }
             Ok(left)
-        })))
+        });
+        let note: String = missed
+            .iter()
+            .map(|token| format!("No open loop matches {token:?}.\n"))
+            .collect();
+        Ok(reply_after(&note, result))
     }
 
     #[tool(

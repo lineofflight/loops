@@ -159,9 +159,12 @@ fn run(argv: &[String]) -> u8 {
             Ok(())
         }),
         "done" if !args.is_empty() => store.load().and_then(|entries| {
-            let left = ledger::done(&entries, args);
+            let (left, missed) = ledger::done(&entries, args);
             if left != entries {
                 store.save(&left)?;
+            }
+            for token in &missed {
+                eprintln!("loops: no open loop matches {token:?}");
             }
             print(&ledger::numbered(&left));
             Ok(())

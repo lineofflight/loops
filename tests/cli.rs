@@ -91,6 +91,26 @@ fn done_by_number_then_by_text_whatever_its_case_and_the_last_removes_the_label(
 }
 
 #[test]
+fn done_names_what_matched_nothing_and_still_prints_the_ledger() {
+    let env = Env::new();
+    env.ok(T, &["add", "Pick a name", "Ship it"]);
+    // One closed already, a number out of range, and one that closes.
+    let out = env.run(T, &["done", "Call Hans", "7", "ship"]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "1. Pick a name\n");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "loops: no open loop matches \"Call Hans\"\nloops: no open loop matches \"7\"\n"
+    );
+    assert_eq!(env.label_texts("t8k"), ["Pick a name"]);
+
+    // A match says nothing more than the ledger.
+    let out = env.run(T, &["done", "1"]);
+    assert_eq!(out.status.code(), Some(0));
+    assert!(out.stdout.is_empty() && out.stderr.is_empty());
+}
+
+#[test]
 fn a_corrupt_label_reads_as_empty_and_starts_over() {
     let env = Env::new();
     env.set_label("t8k", "{not-valid-json");
