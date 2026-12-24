@@ -125,12 +125,21 @@ impl Loops {
         }
     }
 
-    /// The ledger of `session`, the server's own when none is named.
+    /// The ledger of `session`, the server's own when none is named. A
+    /// session served in another terminal until now, a background job
+    /// whose viewer left or changed, leaves that one first.
     fn ledger(&self, session: Option<String>) -> Result<Store, Error> {
         let store = (self.open)(session)?;
         if let Ok(mut served) = self.served.lock()
             && !served.contains(&store)
         {
+            served.retain(|old| {
+                let moved = old.moved_to(&store);
+                if moved {
+                    let _ = old.leave();
+                }
+                !moved
+            });
             served.push(store.clone());
         }
         Ok(store)

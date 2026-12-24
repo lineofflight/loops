@@ -2,9 +2,10 @@
 
 mod common;
 
-use common::Env;
+use common::{Env, Process, proc_start};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 /// What Claude Code calls itself to its servers.
@@ -40,7 +41,7 @@ impl Server {
         terminal: Option<&str>,
         session: Option<&str>,
     ) -> Server {
-        let mut server = Server::spawn(env, terminal, session);
+        let mut server = Server::spawn(env, terminal, session, &[]);
         server.info = server.request(
             "initialize",
             json!({
@@ -61,7 +62,18 @@ impl Server {
         terminal: Option<&str>,
         session: Option<&str>,
     ) -> Server {
-        let mut server = Server::spawn(env, terminal, session);
+        Server::discovered_with(client, env, terminal, session, &[])
+    }
+
+    /// `discovered_by`, with `vars` in the server's environment too.
+    fn discovered_with(
+        client: &str,
+        env: &Env,
+        terminal: Option<&str>,
+        session: Option<&str>,
+        vars: &[(&str, &Path)],
+    ) -> Server {
+        let mut server = Server::spawn(env, terminal, session, vars);
         server.meta = json!({
             "io.modelcontextprotocol/protocolVersion": "2026-07-28",
             "io.modelcontextprotocol/clientInfo": { "name": client, "version": "0" },
@@ -71,11 +83,17 @@ impl Server {
         server
     }
 
-    fn spawn(env: &Env, terminal: Option<&str>, session: Option<&str>) -> Server {
+    fn spawn(
+        env: &Env,
+        terminal: Option<&str>,
+        session: Option<&str>,
+        vars: &[(&str, &Path)],
+    ) -> Server {
         let mut command = env.command(terminal, &env.work().join("sub"));
         if let Some(session) = session {
             command.env("CLAUDE_CODE_SESSION_ID", session);
         }
+        command.envs(vars.iter().copied());
         let mut child = command
             .arg("mcp")
             .stdin(Stdio::piped())
@@ -567,4 +585,91 @@ fn started_by_another_agent_it_loads_nothing_until_a_call() {
         server.hang_up();
         assert_eq!(env.state(), labels);
     }
+}
+
+/// A Claude Code background job and its session.
+const JOB: &str = "0b5e55ed";
+const J: &str = "0b5e55ed-4c1d-4e0a-9b7e-2f6d3a1c8e55";
+
+/// A job's server, as Claude Code's daemon starts it: in the terminal
+/// the daemon was started in, where an agent of its own, `theirs`, has a
+/// loop. Terminals `t9v` and `t4q` are there for a viewer.
+fn job_server(env: &Env) -> Server {
+    let mut state = env.state();
+    state["t9v"] = json!({});
+    state["t4q"] = json!({});
+    env.set_state(&state);
+    env.session("theirs", T, &["add", "Theirs"]);
+    let job = env.job_dir(JOB);
+    let vars = [("CLAUDE_JOB_DIR", job.as_path())];
+    Server::discovered_with(CLAUDE_CODE, env, T, Some(J), &vars)
+}
+
+/// `process` parked the job, and runs in `terminal`.
+fn park(env: &Env, process: &Process, terminal: &str) {
+    env.set_pid(terminal, process.pid());
+    let record = json!({
+        "pid": process.pid(),
+        "sessionId": "0919a1ed-7a3b-4f2c-8d6e-5b4c3a2f1e0d",
+        "procStart": proc_start(process.pid()),
+        "kind": "interactive",
+        "parkedJobId": JOB,
+    });
+    env.set_record(process.pid(), &record);
+}
+
+#[test]
+fn a_job_s_server_leaves_the_daemon_s_terminal_alone() {
+    let env = Env::new();
+    let mut server = job_server(&env);
+    server.settle();
+    let labels = env.state();
+    assert_eq!(env.label_texts("t8k"), ["Theirs"]);
+    assert_eq!(
+        server.call("add", json!({ "items": ["Pick A or B"] })),
+        ("1. Pick A or B\n".into(), false)
+    );
+    assert_eq!(env.state(), labels);
+    server.hang_up();
+    assert_eq!(env.state(), labels);
+    assert_eq!(env.session_file(J).unwrap()["loops"][0]["t"], "Pick A or B");
+}
+
+#[test]
+fn a_job_s_loops_follow_its_viewer_and_leave_with_it() {
+    let env = Env::new();
+    let mut server = job_server(&env);
+    let mut process = Process::start();
+    park(&env, &process, "t9v");
+    server.call("add", json!({ "items": ["Pick A or B"] }));
+    assert_eq!(env.label_texts("t9v"), ["Pick A or B"]);
+    assert_eq!(env.mirror("t9v").unwrap()["session"], J);
+
+    // The viewer exits: at the next call the loops leave its terminal,
+    // and stay in the file.
+    process.end();
+    assert_eq!(
+        server.call("list", json!({})),
+        ("1. Pick A or B\n".into(), false)
+    );
+    assert_eq!(env.label("t9v"), None);
+    assert_eq!(env.mirror("t9v"), None);
+
+    // Parked again from another terminal, they show there, until the
+    // server ends.
+    let process = Process::start();
+    park(&env, &process, "t4q");
+    server.call("add", json!({ "items": ["Ship it"] }));
+    assert_eq!(env.label_texts("t4q"), ["Pick A or B", "Ship it"]);
+    assert_eq!(env.label("t9v"), None);
+    server.hang_up();
+    assert_eq!(env.label("t4q"), None);
+    assert_eq!(env.label_texts("t8k"), ["Theirs"]);
+    assert_eq!(
+        env.session_file(J).unwrap()["loops"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
 }

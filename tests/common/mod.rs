@@ -29,13 +29,27 @@ with open(state_file, "r", encoding="utf-8") as f:
     state = json.load(f)
 
 args = sys.argv[1:]
+# The process each terminal runs, where a test says: {"<terminal>": <pid>}.
+try:
+    with open(os.path.join(os.path.dirname(state_file), "pids.json")) as f:
+        pids = json.load(f)
+except OSError:
+    pids = {}
+
+if args and args[0] == "ls":
+    print(json.dumps({"terminals": [{"address": term, "state": "live"} for term in state]}))
+    sys.exit(0)
+
 if args and args[0] == "get":
     args = [a for a in args[1:] if a != "--json"]
     term = args[0]
     if term not in state:
         sys.stderr.write(f'error: no terminal "{term}"\n')
         sys.exit(3)
-    print(json.dumps({"address": term, "state": "live", "labels": state[term]}))
+    shown = {"address": term, "state": "live", "labels": state[term]}
+    if term in pids:
+        shown["pid"] = pids[term]
+    print(json.dumps(shown))
     sys.exit(0)
 
 if args and args[0] == "label":
@@ -182,6 +196,38 @@ impl Env {
         Some(serde_json::from_str(&text).unwrap())
     }
 
+    /// Says which process `terminal` runs: the one `hc get` names as
+    /// its `pid`.
+    pub fn set_pid(&self, terminal: &str, pid: u32) {
+        let file = self.dir.path().join("pids.json");
+        let mut pids: Value = fs::read_to_string(&file)
+            .map(|text| serde_json::from_str(&text).unwrap())
+            .unwrap_or_else(|_| json!({}));
+        pids[terminal] = json!(pid);
+        fs::write(file, pids.to_string()).unwrap();
+    }
+
+    /// Claude Code's config directory, in place of `~/.claude`.
+    pub fn claude(&self) -> PathBuf {
+        self.dir.path().join("claude")
+    }
+
+    /// The directory Claude Code keeps for the background job `job`, as
+    /// it names it in `CLAUDE_JOB_DIR`.
+    pub fn job_dir(&self, job: &str) -> PathBuf {
+        let dir = self.claude().join("jobs").join(job);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Writes the record Claude Code keeps of its running process `pid`,
+    /// `sessions/<pid>.json`.
+    pub fn set_record(&self, pid: u32, record: &Value) {
+        let dir = self.claude().join("sessions");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(format!("{pid}.json")), record.to_string()).unwrap();
+    }
+
     /// `loops`, in `cwd`, inside Herdr's `terminal` when given.
     pub fn command(&self, terminal: Option<&str>, cwd: &Path) -> Command {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_loops"));
@@ -190,7 +236,8 @@ impl Env {
             .env("HC_BIN", self.hc())
             .env("STATE_FILE", self.state_file())
             .env("LOOPS_NO_UPDATE", "1")
-            .env_remove("HC_TERMINAL_ID");
+            .env_remove("HC_TERMINAL_ID")
+            .env_remove("CLAUDE_JOB_DIR");
         for var in XDG.iter().chain(&loops::store::SESSION_VARS) {
             cmd.env_remove(var);
         }
@@ -234,4 +281,47 @@ impl Env {
         );
         String::from_utf8(out.stdout).unwrap()
     }
+}
+
+/// A process that does nothing, for a test to name as a terminal's or as
+/// Claude Code's, ended with the test.
+pub struct Process(std::process::Child);
+
+impl Process {
+    pub fn start() -> Process {
+        Process(Command::new("sleep").arg("600").spawn().unwrap())
+    }
+
+    pub fn pid(&self) -> u32 {
+        self.0.id()
+    }
+
+    /// Ends it, and waits until it is gone.
+    pub fn end(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        self.end();
+    }
+}
+
+/// When the process `pid` started, as Claude Code 2.1.358 writes it in a
+/// record's `procStart`: on Linux its start time in `/proc/<pid>/stat`,
+/// elsewhere what `ps -o lstart=` prints in UTC.
+pub fn proc_start(pid: u32) -> String {
+    if let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) {
+        let after_name = stat.rsplit_once(") ").unwrap().1;
+        return after_name.split(' ').nth(19).unwrap().to_string();
+    }
+    let out = Command::new("ps")
+        .args(["-o", "lstart=", "-p", &pid.to_string()])
+        .env("TZ", "UTC")
+        .env("LC_ALL", "C")
+        .output()
+        .unwrap();
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
 }

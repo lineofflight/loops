@@ -7,6 +7,7 @@
 //! and `loops upgrade`, which `loops mcp` runs daily, updates the binary.
 
 pub mod herdr;
+pub mod job;
 pub mod ledger;
 pub mod mcp;
 pub mod setup;

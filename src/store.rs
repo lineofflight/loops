@@ -164,7 +164,8 @@ fn hc_bin() -> String {
         .unwrap_or_else(|| "hc".into())
 }
 
-fn hc(args: &[&str]) -> Result<Output, Error> {
+/// Runs Herdr's `hc`, or what `HC_BIN` names in its place.
+pub(crate) fn hc(args: &[&str]) -> Result<Output, Error> {
     let bin = hc_bin();
     Command::new(&bin)
         .args(args)
@@ -380,6 +381,22 @@ impl Store {
         let root = workspace_root(dir);
         let file = workspace_file(&state, &root);
         Ok(Store::Workspace { root, file })
+    }
+
+    /// Whether `now` is the same session's ledger, in another terminal
+    /// or in none.
+    pub fn moved_to(&self, now: &Store) -> bool {
+        match (self, now) {
+            (
+                Store::Session { id, terminal, .. },
+                Store::Session {
+                    id: same,
+                    terminal: next,
+                    ..
+                },
+            ) => id == same && terminal != next,
+            _ => false,
+        }
     }
 
     /// The entries as they are now.
