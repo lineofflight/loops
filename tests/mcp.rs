@@ -205,7 +205,7 @@ fn initialize_ships_the_loops_instructions() {
         "Check current loops with `list` before updating, so items dismissed in the UI stay dropped",
         "Treat a task you handed the user to do outside the chat",
         "Leave out waits on a third party",
-        "A loop the user names, or one you finish, that `list` doesn't show",
+        "A loop the user names, or one you finish, that `list` doesn't show is on their tab from elsewhere, out of `done`'s reach",
         "close it there yourself in a shell, `loops --terminal \"$HC_TERMINAL_ID\" done '<a few plain words of it>'`, rather than asking them to dismiss it",
         "In a background job (`$CLAUDE_JOB_DIR` is set) that variable names another tab",
         "\"Still open\"",
@@ -289,11 +289,15 @@ fn done_names_what_matched_nothing_and_still_returns_the_ledger() {
     let mut server = Server::start(&env, Some("t8k"));
     server.call("add", json!({ "items": ["Pick a name", "Ship it"] }));
     // One closed already, a number out of range, and one that closes.
+    // The ledger can't reach a loop only the user's tab shows, so a miss
+    // says where that one is closed.
+    let elsewhere = "One the user's tab still shows is closed there from a shell, as this server's instructions say.\n";
     assert_eq!(
         server.call("done", json!({ "items": ["Call Hans", "7", "ship"] })),
         (
-            "No open loop matches \"Call Hans\".\nNo open loop matches \"7\".\n1. Pick a name\n"
-                .into(),
+            format!(
+                "No open loop matches \"Call Hans\".\nNo open loop matches \"7\".\n{elsewhere}1. Pick a name\n"
+            ),
             false
         )
     );
@@ -301,9 +305,15 @@ fn done_names_what_matched_nothing_and_still_returns_the_ledger() {
     assert_eq!(
         server.call("done", json!({ "items": ["1", "gone"] })),
         (
-            "No open loop matches \"gone\".\nNo open loops.".into(),
+            format!("No open loop matches \"gone\".\n{elsewhere}No open loops."),
             false
         )
+    );
+    // A call that closes all it names says nothing more.
+    server.call("add", json!({ "items": ["Ship it"] }));
+    assert_eq!(
+        server.call("done", json!({ "items": ["ship"] })),
+        ("No open loops.".into(), false)
     );
 }
 
