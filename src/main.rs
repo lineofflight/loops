@@ -126,10 +126,11 @@ fn run(argv: &[String]) -> u8 {
         Some(terminal) => Ok(Store::Herdr {
             terminal: terminal.clone(),
         }),
-        None => Store::open(
-            session.or_else(store::session_from_env),
-            job::terminal(store::terminal_from_env()),
-        ),
+        None => {
+            let session = session.or_else(store::session_from_env);
+            let place = job::place(session.as_deref(), store::terminal_from_env());
+            Ok(Store::open(session, place.terminal)?.moved_from(place.origin))
+        }
     };
     if cmd == "mcp" {
         loops::upgrade::check_daily();

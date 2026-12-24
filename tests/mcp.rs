@@ -5,7 +5,6 @@ mod common;
 use common::{Env, Process, proc_start};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
-use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 /// What Claude Code calls itself to its servers.
@@ -41,7 +40,7 @@ impl Server {
         terminal: Option<&str>,
         session: Option<&str>,
     ) -> Server {
-        let mut server = Server::spawn(env, terminal, session, &[]);
+        let mut server = Server::spawn(env, terminal, session, None);
         server.info = server.request(
             "initialize",
             json!({
@@ -62,18 +61,19 @@ impl Server {
         terminal: Option<&str>,
         session: Option<&str>,
     ) -> Server {
-        Server::discovered_with(client, env, terminal, session, &[])
+        Server::discovered_in(None, client, env, terminal, session)
     }
 
-    /// `discovered_by`, with `vars` in the server's environment too.
-    fn discovered_with(
+    /// `discovered_by`, started by the process of Claude Code's
+    /// background job `job`, when given.
+    fn discovered_in(
+        job: Option<&str>,
         client: &str,
         env: &Env,
         terminal: Option<&str>,
         session: Option<&str>,
-        vars: &[(&str, &Path)],
     ) -> Server {
-        let mut server = Server::spawn(env, terminal, session, vars);
+        let mut server = Server::spawn(env, terminal, session, job);
         server.meta = json!({
             "io.modelcontextprotocol/protocolVersion": "2026-07-28",
             "io.modelcontextprotocol/clientInfo": { "name": client, "version": "0" },
@@ -87,13 +87,16 @@ impl Server {
         env: &Env,
         terminal: Option<&str>,
         session: Option<&str>,
-        vars: &[(&str, &Path)],
+        job: Option<&str>,
     ) -> Server {
-        let mut command = env.command(terminal, &env.work().join("sub"));
+        let cwd = env.work().join("sub");
+        let mut command = match job {
+            Some(job) => env.job_command(job, terminal, &cwd),
+            None => env.command(terminal, &cwd),
+        };
         if let Some(session) = session {
             command.env("CLAUDE_CODE_SESSION_ID", session);
         }
-        command.envs(vars.iter().copied());
         let mut child = command
             .arg("mcp")
             .stdin(Stdio::piped())
@@ -591,18 +594,22 @@ fn started_by_another_agent_it_loads_nothing_until_a_call() {
 const JOB: &str = "0b5e55ed";
 const J: &str = "0b5e55ed-4c1d-4e0a-9b7e-2f6d3a1c8e55";
 
-/// A job's server, as Claude Code's daemon starts it: in the terminal
+/// A job's server, as Claude Code's daemon starts it: with the terminal
 /// the daemon was started in, where an agent of its own, `theirs`, has a
-/// loop. Terminals `t9v` and `t4q` are there for a viewer.
+/// loop, and which runs this test, as it runs the daemon while the
+/// Claude Code that started it lives. Terminals `t9v` and `t4q` are
+/// there for a viewer.
 fn job_server(env: &Env) -> Server {
     let mut state = env.state();
-    state["t9v"] = json!({});
-    state["t4q"] = json!({});
+    for terminal in ["t9v", "t4q"] {
+        if state.get(terminal).is_none() {
+            state[terminal] = json!({});
+        }
+    }
     env.set_state(&state);
+    env.set_pid("t8k", std::process::id());
     env.session("theirs", T, &["add", "Theirs"]);
-    let job = env.job_dir(JOB);
-    let vars = [("CLAUDE_JOB_DIR", job.as_path())];
-    Server::discovered_with(CLAUDE_CODE, env, T, Some(J), &vars)
+    Server::discovered_in(Some(JOB), CLAUDE_CODE, env, T, Some(J))
 }
 
 /// `process` parked the job, and runs in `terminal`.
@@ -672,4 +679,25 @@ fn a_job_s_loops_follow_its_viewer_and_leave_with_it() {
             .len(),
         2
     );
+}
+
+#[test]
+fn a_job_s_server_takes_on_the_original_s_loops_as_it_starts() {
+    let env = Env::new();
+    let original = "0919a1ed-7a3b-4f2c-8d6e-5b4c3a2f1e0d";
+    let mut state = env.state();
+    state["t9v"] = json!({});
+    env.set_state(&state);
+    env.session(original, Some("t9v"), &["add", "Alpha", "Beta"]);
+    env.dismiss_all_but("t9v", &["Beta"]);
+    let process = Process::start();
+    park(&env, &process, "t9v");
+    // A job from before it took anything on, restarted on this build.
+    let mut server = job_server(&env);
+    server.settle();
+    assert_eq!(env.label_texts("t9v"), ["Beta"]);
+    assert_eq!(env.mirror("t9v").unwrap()["session"], J);
+    assert_eq!(env.session_file(J).unwrap()["adopted"], original);
+    assert_eq!(env.session_file(original), None);
+    assert_eq!(server.call("list", json!({})), ("1. Beta\n".into(), false));
 }
