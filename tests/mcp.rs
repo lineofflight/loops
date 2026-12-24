@@ -205,6 +205,9 @@ fn initialize_ships_the_loops_instructions() {
         "Check current loops with `list` before updating, so items dismissed in the UI stay dropped",
         "Treat a task you handed the user to do outside the chat",
         "Leave out waits on a third party",
+        "A loop the user names, or one you finish, that `list` doesn't show",
+        "close it there yourself in a shell, `loops --terminal \"$HC_TERMINAL_ID\" done \"<text>\"`, rather than asking them to dismiss it",
+        "In a background job (`$CLAUDE_JOB_DIR` is set) that variable names another tab",
         "\"Still open\"",
     ] {
         assert!(

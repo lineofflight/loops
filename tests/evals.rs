@@ -1,7 +1,8 @@
 //! The eval cases, checked without running them: a mistake here costs a
 //! whole eval run to find. A count grader with a maximum states its
 //! minimum, which otherwise defaults to 1, so a "never called" grader
-//! fails when nothing was called.
+//! fails when nothing was called. One that counts `Bash` says which
+//! commands, and its case allows the tool.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -43,7 +44,7 @@ fn field<'a>(fields: &'a [(String, String)], key: &str) -> Option<&'a str> {
 #[test]
 fn every_case_is_complete_and_named_for_its_folder() {
     let cases = cases();
-    assert_eq!(cases.len(), 15);
+    assert_eq!(cases.len(), 16);
     for case in cases {
         let name = case.file_name().unwrap().to_string_lossy().into_owned();
         let yaml = fields(&fs::read_to_string(case.join("case.yaml")).unwrap());
@@ -70,6 +71,9 @@ fn every_case_is_complete_and_named_for_its_folder() {
 #[test]
 fn count_graders_name_a_loops_tool_and_state_their_minimum() {
     for case in cases() {
+        let prompt = fs::read_to_string(case.join("prompt.md")).unwrap();
+        let allowed = fields(&prompt);
+        let allowed = field(&allowed, "allowed_tools").unwrap_or_default();
         for grader in fs::read_dir(case.join("graders")).unwrap() {
             let path = grader.unwrap().path();
             let fields = fields(&fs::read_to_string(&path).unwrap());
@@ -87,6 +91,14 @@ fn count_graders_name_a_loops_tool_and_state_their_minimum() {
                 tools.clear();
             }
             for tool in tools {
+                if tool == "Bash" {
+                    assert!(
+                        field(&fields, "input_match").is_some() && allowed.contains("Bash"),
+                        "{}: any command, or a tool its case lacks",
+                        path.display()
+                    );
+                    continue;
+                }
                 let name = tool.strip_prefix("mcp__plugin_loops_loops__");
                 assert!(
                     name.is_some_and(|n| TOOLS.contains(&n)),

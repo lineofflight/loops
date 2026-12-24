@@ -60,7 +60,8 @@ cp -R "$root/evals/cases" "$work/plugin/evals"
 
 # The cases are this repo's own, so their scaffold scripts may run. Every
 # grader is a regex or a tool count, so no judge model is needed.
-# --allow-tools takes a list, so it comes last.
+# --allow-tools takes a list, so it comes last. Of shell commands only
+# loops is granted, the plugin's, to the one case that allows Bash.
 tool=mcp__plugin_loops_loops_
 status=0
 claude plugin eval "$work/plugin" \
@@ -69,7 +70,7 @@ claude plugin eval "$work/plugin" \
   --output-dir "$out" --report "$out/report.html" \
   "$@" \
   --allow-tools "${tool}_list" "${tool}_add" "${tool}_done" "${tool}_clear" \
-  Read Edit || status=$?
+  Read Edit 'Bash(loops:*)' || status=$?
 
 # The exit code says only whether the eval reached its threshold. The
 # result file says more, so it decides too: the eval passes only when it
