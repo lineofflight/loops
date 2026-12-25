@@ -2,8 +2,8 @@
 //! and Antigravity, and the Herdr mod when Herdr is here, one line each.
 //! Run again, it changes nothing. A target that fails says why, and the
 //! rest still run. `loops setup --refresh`, which `loops upgrade` runs
-//! with the new binary, updates only the mod and the plugin, where
-//! they're installed.
+//! with the new binary, updates only the mod and the Antigravity plugin,
+//! where they're installed.
 
 use crate::herdr;
 use serde_json::Value;
@@ -36,12 +36,8 @@ macro_rules! agy_file {
 }
 
 /// The Antigravity plugin's files, as `integrations/agy/` has them, but
-/// for its README.
-pub const AGY_FILES: [(&str, &str); 3] = [
-    agy_file!("plugin.json"),
-    agy_file!("mcp_config.json"),
-    agy_file!("rules/AGENTS.md"),
-];
+/// for its README: a rule alone, as the server is registered beside it.
+pub const AGY_FILES: [(&str, &str); 2] = [agy_file!("plugin.json"), agy_file!("rules/AGENTS.md")];
 
 /// The server in Codex's config: the Herdr terminal passed on, so the
 /// mirror works, and the tools approved, which `codex exec` otherwise
@@ -212,9 +208,13 @@ fn codex_has_loops(bin: &Path) -> Result<bool, String> {
         .is_some_and(|servers| servers.iter().any(|server| server["name"] == "loops")))
 }
 
-/// Antigravity: the plugin built in, installed and enabled, unless the
-/// installed one is the same and enabled already. A refresh updates only
-/// an enabled one, as installing would enable one turned off.
+/// Antigravity: `loops mcp` registered as a server of its own, and the
+/// plugin built in, installed and enabled, unless the installed one is the
+/// same and enabled already. A server there already keeps its settings,
+/// and setup only turns it on. A refresh updates only an enabled plugin, as
+/// installing would enable one turned off, and adds the server only if
+/// there is none: the plugin brought its own once, which goes with the
+/// update.
 fn agy(mode: Mode) -> Result<Outcome, String> {
     let Some(bin) = on_path("agy") else {
         return Ok(Outcome::NotFound);
@@ -231,15 +231,43 @@ fn agy(mode: Mode) -> Result<Outcome, String> {
     }
     let current = plugin
         .and_then(|plugin| plugin["path"].as_str())
-        .is_some_and(|dir| same_files(Path::new(dir), &AGY_FILES));
+        .map(Path::new)
+        .is_some_and(|dir| same_files(dir, &AGY_FILES) && !dir.join("mcp_config.json").exists());
+    // The server first: should it fail, an old plugin still brings its own.
+    let server_changed = match agy_server(&bin)? {
+        None => {
+            run_cli(&bin, &["mcp", "add", "loops", "loops", "mcp"])?;
+            true
+        }
+        Some(false) if mode == Mode::Setup => {
+            run_cli(&bin, &["mcp", "enable", "loops"])?;
+            true
+        }
+        Some(_) => false,
+    };
     if current && enabled {
-        return Ok(Outcome::AlreadySetUp);
+        return Ok(if server_changed {
+            Outcome::SetUp
+        } else {
+            Outcome::AlreadySetUp
+        });
     }
     if !current {
         install_agy(&bin)?;
     }
     run_cli(&bin, &["plugin", "enable", "loops"])?;
     Ok(Outcome::SetUp)
+}
+
+/// Whether Antigravity's `loops` server is enabled, `None` without one.
+/// `agy mcp list` has no `--json`, only a table: name, type, status,
+/// command.
+fn agy_server(bin: &Path) -> Result<Option<bool>, String> {
+    let listed = run_cli(bin, &["mcp", "list"])?;
+    Ok(listed.lines().find_map(|line| {
+        let mut columns = line.split_whitespace();
+        (columns.next() == Some("loops")).then(|| columns.nth(1) != Some("disabled"))
+    }))
 }
 
 /// Whether `dir` has each of `files` as it is.
