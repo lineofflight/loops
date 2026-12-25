@@ -61,10 +61,12 @@ cp -R "$root/evals/cases" "$work/plugin/evals"
 # The cases are this repo's own, so their scaffold scripts may run. Every
 # grader is a regex or a tool count, so no judge model is needed.
 # --allow-tools takes a list, so it comes last. Of shell commands only
-# loops is granted, the plugin's, to the one case that allows Bash.
+# loops is granted, to the one case that allows Bash. A run's shell has
+# this script's PATH, so the plugin's loops goes first on it: the
+# installed one would be another build, and could reach Herdr.
 tool=mcp__plugin_loops_loops_
 status=0
-claude plugin eval "$work/plugin" \
+PATH="$work/plugin/bin:$PATH" claude plugin eval "$work/plugin" \
   --trust-plugin --mocks off --scaffold --no-publish \
   --runs 3 --concurrency 3 --ablation none --model sonnet --threshold 1 \
   --output-dir "$out" --report "$out/report.html" \
