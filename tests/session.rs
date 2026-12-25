@@ -177,6 +177,25 @@ fn a_drawer_dismissal_is_picked_up_on_the_next_read() {
 }
 
 #[test]
+fn a_loop_closed_on_the_terminal_by_another_session_leaves_this_one_s_ledger() {
+    let env = Env::new();
+    env.session(S, T, &["add", "Pick A or B", "Parked: evals"]);
+    // Another session names this one's terminal, as the instructions
+    // have an agent close a loop the user's tab shows and its own
+    // ledger doesn't.
+    assert_eq!(
+        env.session("another", T3, &["--terminal", "t8k", "done", "pick a"]),
+        "1. Parked: evals\n"
+    );
+    assert_eq!(env.session_file("another"), None);
+    assert_eq!(env.label_texts("t8k"), ["Parked: evals"]);
+    assert_eq!(env.mirror("t8k").unwrap()["session"], S);
+
+    assert_eq!(env.session(S, T, &["list"]), "1. Parked: evals\n");
+    assert_eq!(env.session(S, None, &["list"]), "1. Parked: evals\n");
+}
+
+#[test]
 fn a_hand_off_from_another_session_is_picked_up_on_the_next_read() {
     let env = Env::new();
     env.session(S, T, &["add", "Pick A or B"]);

@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::Env;
+use common::{Env, Process, proc_start};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -40,7 +40,7 @@ impl Server {
         terminal: Option<&str>,
         session: Option<&str>,
     ) -> Server {
-        let mut server = Server::spawn(env, terminal, session);
+        let mut server = Server::spawn(env, terminal, session, None);
         server.info = server.request(
             "initialize",
             json!({
@@ -61,7 +61,19 @@ impl Server {
         terminal: Option<&str>,
         session: Option<&str>,
     ) -> Server {
-        let mut server = Server::spawn(env, terminal, session);
+        Server::discovered_in(None, client, env, terminal, session)
+    }
+
+    /// `discovered_by`, started by the process of Claude Code's
+    /// background job `job`, when given.
+    fn discovered_in(
+        job: Option<&str>,
+        client: &str,
+        env: &Env,
+        terminal: Option<&str>,
+        session: Option<&str>,
+    ) -> Server {
+        let mut server = Server::spawn(env, terminal, session, job);
         server.meta = json!({
             "io.modelcontextprotocol/protocolVersion": "2026-07-28",
             "io.modelcontextprotocol/clientInfo": { "name": client, "version": "0" },
@@ -71,8 +83,17 @@ impl Server {
         server
     }
 
-    fn spawn(env: &Env, terminal: Option<&str>, session: Option<&str>) -> Server {
-        let mut command = env.command(terminal, &env.work().join("sub"));
+    fn spawn(
+        env: &Env,
+        terminal: Option<&str>,
+        session: Option<&str>,
+        job: Option<&str>,
+    ) -> Server {
+        let cwd = env.work().join("sub");
+        let mut command = match job {
+            Some(job) => env.job_command(job, terminal, &cwd),
+            None => env.command(terminal, &cwd),
+        };
         if let Some(session) = session {
             command.env("CLAUDE_CODE_SESSION_ID", session);
         }
@@ -184,6 +205,9 @@ fn initialize_ships_the_loops_instructions() {
         "Check current loops with `list` before updating, so items dismissed in the UI stay dropped",
         "Treat a task you handed the user to do outside the chat",
         "Leave out waits on a third party",
+        "A loop the user names, or one you finish, that `list` doesn't show is on their tab from elsewhere: close it there yourself in a shell",
+        "close it there yourself in a shell, `loops --terminal \"$HC_TERMINAL_ID\" done '<a few plain words of it>'`, rather than asking them to dismiss it",
+        "In a background job (`$CLAUDE_JOB_DIR` is set) that variable names another tab",
         "\"Still open\"",
     ] {
         assert!(
@@ -257,6 +281,30 @@ fn inside_herdr_it_keeps_the_terminal_s_label_and_honours_dismissals() {
         ("No open loops.".into(), false)
     );
     assert_eq!(env.label("t8k"), None);
+}
+
+#[test]
+fn done_names_what_matched_nothing_and_still_returns_the_ledger() {
+    let env = Env::new();
+    let mut server = Server::start(&env, Some("t8k"));
+    server.call("add", json!({ "items": ["Pick a name", "Ship it"] }));
+    // One closed already, a number out of range, and one that closes.
+    assert_eq!(
+        server.call("done", json!({ "items": ["Call Hans", "7", "ship"] })),
+        (
+            "No open loop matches \"Call Hans\".\nNo open loop matches \"7\".\n1. Pick a name\n"
+                .into(),
+            false
+        )
+    );
+    assert_eq!(env.label_texts("t8k"), ["Pick a name"]);
+    assert_eq!(
+        server.call("done", json!({ "items": ["1", "gone"] })),
+        (
+            "No open loop matches \"gone\".\nNo open loops.".into(),
+            false
+        )
+    );
 }
 
 #[test]
@@ -543,4 +591,140 @@ fn started_by_another_agent_it_loads_nothing_until_a_call() {
         server.hang_up();
         assert_eq!(env.state(), labels);
     }
+}
+
+/// A Claude Code background job and its session.
+const JOB: &str = "0b5e55ed";
+const J: &str = "0b5e55ed-4c1d-4e0a-9b7e-2f6d3a1c8e55";
+
+/// A job's server, as Claude Code's daemon starts it: with the terminal
+/// the daemon was started in, where an agent of its own, `theirs`, has a
+/// loop, and which runs this test, as it runs the daemon while the
+/// Claude Code that started it lives. Terminals `t9v` and `t4q` are
+/// there for a viewer.
+fn job_server(env: &Env) -> Server {
+    let mut state = env.state();
+    for terminal in ["t9v", "t4q"] {
+        if state.get(terminal).is_none() {
+            state[terminal] = json!({});
+        }
+    }
+    env.set_state(&state);
+    env.set_pid("t8k", std::process::id());
+    env.session("theirs", T, &["add", "Theirs"]);
+    Server::discovered_in(Some(JOB), CLAUDE_CODE, env, T, Some(J))
+}
+
+/// `process` parked the job, and runs in `terminal`.
+fn park(env: &Env, process: &Process, terminal: &str) {
+    env.set_pid(terminal, process.pid());
+    let record = json!({
+        "pid": process.pid(),
+        "sessionId": "0919a1ed-7a3b-4f2c-8d6e-5b4c3a2f1e0d",
+        "procStart": proc_start(process.pid()),
+        "kind": "interactive",
+        "parkedJobId": JOB,
+    });
+    env.set_record(process.pid(), &record);
+}
+
+#[test]
+fn a_job_s_server_leaves_the_daemon_s_terminal_alone() {
+    let env = Env::new();
+    let mut server = job_server(&env);
+    server.settle();
+    let labels = env.state();
+    assert_eq!(env.label_texts("t8k"), ["Theirs"]);
+    assert_eq!(
+        server.call("add", json!({ "items": ["Pick A or B"] })),
+        ("1. Pick A or B\n".into(), false)
+    );
+    assert_eq!(env.state(), labels);
+    server.hang_up();
+    assert_eq!(env.state(), labels);
+    assert_eq!(env.session_file(J).unwrap()["loops"][0]["t"], "Pick A or B");
+}
+
+#[test]
+fn a_job_s_loops_follow_its_viewer_and_leave_with_it() {
+    let env = Env::new();
+    let mut server = job_server(&env);
+    let mut process = Process::start();
+    park(&env, &process, "t9v");
+    server.call("add", json!({ "items": ["Pick A or B"] }));
+    assert_eq!(env.label_texts("t9v"), ["Pick A or B"]);
+    assert_eq!(env.mirror("t9v").unwrap()["session"], J);
+
+    // The viewer exits: at the next call the loops leave its terminal,
+    // and stay in the file.
+    process.end();
+    assert_eq!(
+        server.call("list", json!({})),
+        ("1. Pick A or B\n".into(), false)
+    );
+    assert_eq!(env.label("t9v"), None);
+    assert_eq!(env.mirror("t9v"), None);
+
+    // Parked again from another terminal, they show there, until the
+    // server ends.
+    let process = Process::start();
+    park(&env, &process, "t4q");
+    server.call("add", json!({ "items": ["Ship it"] }));
+    assert_eq!(env.label_texts("t4q"), ["Pick A or B", "Ship it"]);
+    assert_eq!(env.label("t9v"), None);
+    server.hang_up();
+    assert_eq!(env.label("t4q"), None);
+    assert_eq!(env.label_texts("t8k"), ["Theirs"]);
+    assert_eq!(
+        env.session_file(J).unwrap()["loops"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+#[test]
+fn clear_in_a_job_clears_what_it_had_yet_to_take_on() {
+    let env = Env::new();
+    let original = "0919a1ed-7a3b-4f2c-8d6e-5b4c3a2f1e0d";
+    // The server started before anyone was seen to park the job.
+    let mut server = job_server(&env);
+    server.settle();
+    env.session(original, Some("t9v"), &["add", "Alpha", "Beta"]);
+    let process = Process::start();
+    park(&env, &process, "t9v");
+
+    assert_eq!(
+        server.call("clear", json!({})),
+        ("No open loops.".into(), false)
+    );
+    assert_eq!(
+        server.call("list", json!({})),
+        ("No open loops.".into(), false)
+    );
+    assert_eq!(env.session_file(J).unwrap()["adopted"], original);
+    assert_eq!(env.session_file(original), None);
+    assert_eq!(env.label("t9v"), None);
+}
+
+#[test]
+fn a_job_s_server_takes_on_the_original_s_loops_as_it_starts() {
+    let env = Env::new();
+    let original = "0919a1ed-7a3b-4f2c-8d6e-5b4c3a2f1e0d";
+    let mut state = env.state();
+    state["t9v"] = json!({});
+    env.set_state(&state);
+    env.session(original, Some("t9v"), &["add", "Alpha", "Beta"]);
+    env.dismiss_all_but("t9v", &["Beta"]);
+    let process = Process::start();
+    park(&env, &process, "t9v");
+    // A job from before it took anything on, restarted on this build.
+    let mut server = job_server(&env);
+    server.settle();
+    assert_eq!(env.label_texts("t9v"), ["Beta"]);
+    assert_eq!(env.mirror("t9v").unwrap()["session"], J);
+    assert_eq!(env.session_file(J).unwrap()["adopted"], original);
+    assert_eq!(env.session_file(original), None);
+    assert_eq!(server.call("list", json!({})), ("1. Beta\n".into(), false));
 }

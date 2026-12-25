@@ -94,37 +94,41 @@ pub fn add(entries: &mut Vec<Entry>, items: &[String], now: u64) -> bool {
     entries.len() > before
 }
 
-/// The entries left once `tokens` are closed. A token of digits is a
-/// 1-based number, as `numbered` shows them, ignored when out of range;
-/// any other closes every entry it is found in, whatever its case. Every
-/// number counts from the entries as they were.
-pub fn done(entries: &[Entry], tokens: &[String]) -> Vec<Entry> {
+/// The entries left once `tokens` are closed, and the tokens that closed
+/// none. A token of digits is a 1-based number, as `numbered` shows
+/// them; any other closes every entry it is found in, whatever its case.
+/// Every number counts from the entries as they were, so a token misses
+/// only what was not there to begin with. A blank token asks for nothing.
+pub fn done(entries: &[Entry], tokens: &[String]) -> (Vec<Entry>, Vec<String>) {
     let mut closed = vec![false; entries.len()];
+    let mut missed = Vec::new();
     for token in tokens {
         let token = token.trim();
         if token.is_empty() {
             continue;
         }
-        if token.bytes().all(|b| b.is_ascii_digit()) {
+        let found: Vec<usize> = if token.bytes().all(|b| b.is_ascii_digit()) {
             let index = token.parse::<usize>().ok().and_then(|n| n.checked_sub(1));
-            if let Some(slot) = index.and_then(|i| closed.get_mut(i)) {
-                *slot = true;
-            }
-            continue;
+            index.filter(|i| *i < entries.len()).into_iter().collect()
+        } else {
+            let needle = fold(token);
+            let holds = |entry: &Entry| fold(&entry.t).contains(&needle);
+            (0..entries.len()).filter(|i| holds(&entries[*i])).collect()
+        };
+        if found.is_empty() {
+            missed.push(token.to_string());
         }
-        let needle = fold(token);
-        for (slot, entry) in closed.iter_mut().zip(entries) {
-            if fold(&entry.t).contains(&needle) {
-                *slot = true;
-            }
+        for i in found {
+            closed[i] = true;
         }
     }
-    entries
+    let left = entries
         .iter()
         .zip(closed)
         .filter(|(_, closed)| !closed)
         .map(|(entry, _)| entry.clone())
-        .collect()
+        .collect();
+    (left, missed)
 }
 
 /// `ours` with what happened to a copy of it applied: `base` is the copy
@@ -231,15 +235,26 @@ mod tests {
     #[test]
     fn done_closes_by_number_from_the_original_list_and_by_text() {
         let entries = parse(r#"["Alpha", "Beta", "Gamma", "alphabet"]"#);
-        assert_eq!(
-            texts(&done(&entries, &["1".into(), "2".into()])),
-            ["Gamma", "alphabet"]
-        );
-        assert_eq!(texts(&done(&entries, &["ALPHA".into()])), ["Beta", "Gamma"]);
-        assert_eq!(
-            texts(&done(&entries, &["0".into(), "9".into(), " ".into()])),
-            texts(&entries)
-        );
+        let (left, missed) = done(&entries, &["1".into(), "2".into()]);
+        assert_eq!(texts(&left), ["Gamma", "alphabet"]);
+        assert!(missed.is_empty());
+        let (left, missed) = done(&entries, &["ALPHA".into()]);
+        assert_eq!(texts(&left), ["Beta", "Gamma"]);
+        assert!(missed.is_empty());
+    }
+
+    #[test]
+    fn done_names_what_closed_nothing() {
+        let entries = parse(r#"["Alpha", "Beta"]"#);
+        // A number out of range and text found nowhere; a blank is no ask.
+        let tokens = ["0".into(), " 9 ".into(), " ".into(), "Delta".into()];
+        let (left, missed) = done(&entries, &tokens);
+        assert_eq!(left, entries);
+        assert_eq!(missed, ["0", "9", "Delta"]);
+        // One that an earlier token closed is found all the same.
+        let (left, missed) = done(&entries, &["1".into(), "alpha".into(), "gone".into()]);
+        assert_eq!(texts(&left), ["Beta"]);
+        assert_eq!(missed, ["gone"]);
     }
 
     #[test]

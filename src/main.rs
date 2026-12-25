@@ -2,6 +2,7 @@
 //! agent session's own ledger, a workspace's outside Herdr, `loops mcp`,
 //! `loops setup`, `loops upgrade` and `loops herdr`.
 
+use loops::job;
 use loops::ledger;
 use loops::store::{self, Error, Store};
 use std::io::Write;
@@ -117,16 +118,19 @@ fn run(argv: &[String]) -> u8 {
     // how one session hands a loop to another. Else the ledger of the
     // session the command runs in, which a call to the MCP server may
     // name itself; with no session, the terminal's label inside Herdr
-    // and the workspace's file outside it.
+    // and the workspace's file outside it. The terminal is the one the
+    // environment names, but in a Claude Code background job, found
+    // anew for each call, as a job's can change while its server runs.
     let terminal = terminal.filter(|id| !id.is_empty());
     let open = move |session: Option<String>| match &terminal {
         Some(terminal) => Ok(Store::Herdr {
             terminal: terminal.clone(),
         }),
-        None => Store::open(
-            session.or_else(store::session_from_env),
-            store::terminal_from_env(),
-        ),
+        None => {
+            let session = session.or_else(store::session_from_env);
+            let place = job::place(session.as_deref(), store::terminal_from_env());
+            Ok(Store::open(session, place.terminal)?.moved_from(place.origin))
+        }
     };
     if cmd == "mcp" {
         loops::upgrade::check_daily();
@@ -159,14 +163,17 @@ fn run(argv: &[String]) -> u8 {
             Ok(())
         }),
         "done" if !args.is_empty() => store.load().and_then(|entries| {
-            let left = ledger::done(&entries, args);
+            let (left, missed) = ledger::done(&entries, args);
             if left != entries {
                 store.save(&left)?;
+            }
+            for token in &missed {
+                eprintln!("loops: no open loop matches {token:?}");
             }
             print(&ledger::numbered(&left));
             Ok(())
         }),
-        "clear" => store.save(&[]),
+        "clear" => store.clear(),
         _ => return usage(),
     };
     match result {

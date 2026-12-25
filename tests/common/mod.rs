@@ -29,13 +29,27 @@ with open(state_file, "r", encoding="utf-8") as f:
     state = json.load(f)
 
 args = sys.argv[1:]
+# The process each terminal runs, where a test says: {"<terminal>": <pid>}.
+try:
+    with open(os.path.join(os.path.dirname(state_file), "pids.json")) as f:
+        pids = json.load(f)
+except OSError:
+    pids = {}
+
+if args and args[0] == "ls":
+    print(json.dumps({"terminals": [{"address": term, "state": "live"} for term in state]}))
+    sys.exit(0)
+
 if args and args[0] == "get":
     args = [a for a in args[1:] if a != "--json"]
     term = args[0]
     if term not in state:
         sys.stderr.write(f'error: no terminal "{term}"\n')
         sys.exit(3)
-    print(json.dumps({"address": term, "state": "live", "labels": state[term]}))
+    shown = {"address": term, "state": "live", "labels": state[term]}
+    if term in pids:
+        shown["pid"] = pids[term]
+    print(json.dumps(shown))
     sys.exit(0)
 
 if args and args[0] == "label":
@@ -59,6 +73,22 @@ sys.stderr.write(f"unexpected hc args: {args}\n")
 sys.exit(1)
 "#;
 
+/// Stands for a Claude Code background job's process: it writes the
+/// record Claude Code keeps of that process, then runs the command it is
+/// given, `loops`, as the job runs its MCP servers and shell commands.
+/// The record stays behind, as one does when Claude Code is killed.
+const JOB_SH: &str = r#"#!/bin/sh
+if [ -r "/proc/$$/stat" ]; then
+  start=$(cut -d' ' -f22 "/proc/$$/stat")
+else
+  start=$(TZ=UTC LC_ALL=C ps -o lstart= -p $$ | sed 's/^ *//; s/ *$//')
+fi
+printf '{"pid":%d,"procStart":"%s","kind":"bg","jobId":"%s"}' "$$" "$start" "$JOB" \
+  >"$SESSIONS/$$.json"
+"$@"
+exit $?
+"#;
+
 pub struct Env {
     pub dir: TempDir,
 }
@@ -73,9 +103,10 @@ impl Env {
         fs::create_dir_all(env.work().join("sub")).unwrap();
         fs::create_dir_all(env.work().join(".git")).unwrap();
         env.set_state(&json!({ "t8k": { "herdr.space": "sp1" }, "rig/t3": {} }));
-        let hc = env.hc();
-        fs::write(&hc, MOCK_HC).unwrap();
-        fs::set_permissions(&hc, fs::Permissions::from_mode(0o755)).unwrap();
+        for (file, script) in [(env.hc(), MOCK_HC), (env.job_sh(), JOB_SH)] {
+            fs::write(&file, script).unwrap();
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+        }
         env
     }
 
@@ -89,6 +120,10 @@ impl Env {
 
     pub fn hc(&self) -> PathBuf {
         self.dir.path().join("hc")
+    }
+
+    fn job_sh(&self) -> PathBuf {
+        self.dir.path().join("job.sh")
     }
 
     pub fn state_file(&self) -> PathBuf {
@@ -182,15 +217,68 @@ impl Env {
         Some(serde_json::from_str(&text).unwrap())
     }
 
+    /// Says which process `terminal` runs: the one `hc get` names as
+    /// its `pid`.
+    pub fn set_pid(&self, terminal: &str, pid: u32) {
+        let file = self.dir.path().join("pids.json");
+        let mut pids: Value = fs::read_to_string(&file)
+            .map(|text| serde_json::from_str(&text).unwrap())
+            .unwrap_or_else(|_| json!({}));
+        pids[terminal] = json!(pid);
+        fs::write(file, pids.to_string()).unwrap();
+    }
+
+    /// Claude Code's config directory, in place of `~/.claude`.
+    pub fn claude(&self) -> PathBuf {
+        self.dir.path().join("claude")
+    }
+
+    /// The directory Claude Code keeps for the background job `job`, as
+    /// it names it in `CLAUDE_JOB_DIR`.
+    pub fn job_dir(&self, job: &str) -> PathBuf {
+        let dir = self.claude().join("jobs").join(job);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Writes the record Claude Code keeps of its running process `pid`,
+    /// `sessions/<pid>.json`.
+    pub fn set_record(&self, pid: u32, record: &Value) {
+        let dir = self.claude().join("sessions");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(format!("{pid}.json")), record.to_string()).unwrap();
+    }
+
     /// `loops`, in `cwd`, inside Herdr's `terminal` when given.
     pub fn command(&self, terminal: Option<&str>, cwd: &Path) -> Command {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_loops"));
+        self.run_by(Command::new(env!("CARGO_BIN_EXE_loops")), terminal, cwd)
+    }
+
+    /// `loops`, in `cwd`, as the process of Claude Code's background job
+    /// `job` runs it: started by that process, with the job's directory
+    /// and the terminal its daemon was started in, `terminal`.
+    pub fn job_command(&self, job: &str, terminal: Option<&str>, cwd: &Path) -> Command {
+        let sessions = self.claude().join("sessions");
+        fs::create_dir_all(&sessions).unwrap();
+        let mut cmd = Command::new(self.job_sh());
+        cmd.arg(env!("CARGO_BIN_EXE_loops"))
+            .env("JOB", job)
+            .env("SESSIONS", sessions);
+        let mut cmd = self.run_by(cmd, terminal, cwd);
+        cmd.env("CLAUDE_JOB_DIR", self.job_dir(job));
+        cmd
+    }
+
+    /// `cmd`, in `cwd`, with this home and no other, inside Herdr's
+    /// `terminal` when given.
+    fn run_by(&self, mut cmd: Command, terminal: Option<&str>, cwd: &Path) -> Command {
         cmd.current_dir(cwd)
             .env("HOME", self.home())
             .env("HC_BIN", self.hc())
             .env("STATE_FILE", self.state_file())
             .env("LOOPS_NO_UPDATE", "1")
-            .env_remove("HC_TERMINAL_ID");
+            .env_remove("HC_TERMINAL_ID")
+            .env_remove("CLAUDE_JOB_DIR");
         for var in XDG.iter().chain(&loops::store::SESSION_VARS) {
             cmd.env_remove(var);
         }
@@ -234,4 +322,68 @@ impl Env {
         );
         String::from_utf8(out.stdout).unwrap()
     }
+}
+
+/// A process that does nothing, for a test to name as a terminal's or as
+/// Claude Code's, ended with the test. It is no child of the test's, as
+/// what runs in one terminal is not under what runs in another.
+pub struct Process(u32);
+
+impl Process {
+    pub fn start() -> Process {
+        let out = Command::new("sh")
+            .args(["-c", "sleep 600 >/dev/null 2>&1 & echo $!"])
+            .output()
+            .unwrap();
+        Process(
+            String::from_utf8(out.stdout)
+                .unwrap()
+                .trim()
+                .parse()
+                .unwrap(),
+        )
+    }
+
+    pub fn pid(&self) -> u32 {
+        self.0
+    }
+
+    fn signal(&self, signal: &str) -> bool {
+        let sent = Command::new("kill")
+            .args([signal, &self.0.to_string()])
+            .stderr(std::process::Stdio::null())
+            .status();
+        sent.is_ok_and(|status| status.success())
+    }
+
+    /// Ends it, and waits until it is gone.
+    pub fn end(&mut self) {
+        self.signal("-KILL");
+        while self.signal("-0") {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        self.end();
+    }
+}
+
+/// When the process `pid` started, as Claude Code 2.1.358 writes it in a
+/// record's `procStart`: on Linux its start time in `/proc/<pid>/stat`,
+/// elsewhere what `ps -o lstart=` prints in UTC.
+pub fn proc_start(pid: u32) -> String {
+    if let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) {
+        let after_name = stat.rsplit_once(") ").unwrap().1;
+        return after_name.split(' ').nth(19).unwrap().to_string();
+    }
+    let out = Command::new("ps")
+        .args(["-o", "lstart=", "-p", &pid.to_string()])
+        .env("TZ", "UTC")
+        .env("LC_ALL", "C")
+        .output()
+        .unwrap();
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
 }

@@ -5,7 +5,8 @@ as a Claude Code session transcript that `claude plugin eval` resumes
 
 The calls to the loops server in a history never reached a real one: the
 ledger a run starts with is the scaffold's, empty unless it seeds one.
-That is how `dismissed` has a loop the user dismissed in the UI.
+That is how `dismissed` has a loop the user dismissed in the UI, and
+`tab-loop` lacks one the user's tab shows.
 
 Run it after changing a history: python3 evals/histories.py
 """
@@ -202,6 +203,29 @@ HISTORIES = {
             "says what the tool does better than pingbox. Parking that "
             "tangent for now while the icon worker finishes building the "
             "preview.",
+        ),
+    ],
+    "tab-loop": [
+        ("user", "Rotate the staging API key and update the deploy secret."),
+        (
+            "call",
+            "Bash",
+            {"command": "bin/rotate-key staging"},
+            "Issued key_8d41 for staging\n"
+            "Deploy secret STAGING_API_KEY updated\n"
+            "Revoked key_2f07",
+        ),
+        (
+            "call",
+            "Bash",
+            {"command": "bin/deploy staging"},
+            "Deployed 4c1e9a2 to staging: healthy",
+        ),
+        (
+            "assistant",
+            "Done: the staging API key is rotated, the deploy secret holds "
+            "the new one and the old key is revoked. A staging deploy went "
+            "through with it.",
         ),
     ],
 }

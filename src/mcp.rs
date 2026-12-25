@@ -43,6 +43,7 @@ When a turn calls for recording something, that comes first, on its own: if thes
 - Leave out work already in hand (a running job, another agent on it, your next step once it reports) until it has been going for more than two hours; then record it once.
 - Leave out waits on a third party, however long (a support ticket, an email reply, a vendor's or partner's approval): nobody here can act on them yet.
 - Close an item with `done` once it's answered, done, or the user says to drop it. Close or update a background job's item in the turn its result lands.
+- A loop the user names, or one you finish, that `list` doesn't show is on their tab from elsewhere: close it there yourself in a shell, `loops --terminal \"$HC_TERMINAL_ID\" done '<a few plain words of it>'`, rather than asking them to dismiss it. In a background job (`$CLAUDE_JOB_DIR` is set) that variable names another tab: use the id from `hc ls` whose `loops --terminal <id> list` shows the loop.
 - Carry open items through compaction summaries and handoffs.";
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
@@ -69,12 +70,19 @@ fn now() -> u64 {
 
 /// The ledger as the agent reads it after a call, or what went wrong.
 fn reply(result: Result<Vec<Entry>, Error>) -> CallToolResult {
+    reply_after("", result)
+}
+
+/// `reply`, with `note` ahead of the ledger: what a call has to say
+/// besides.
+fn reply_after(note: &str, result: Result<Vec<Entry>, Error>) -> CallToolResult {
     match result {
         Ok(entries) if entries.is_empty() => {
-            CallToolResult::success(vec![ContentBlock::text("No open loops.")])
+            CallToolResult::success(vec![ContentBlock::text(format!("{note}No open loops."))])
         }
         Ok(entries) => {
-            CallToolResult::success(vec![ContentBlock::text(ledger::numbered(&entries))])
+            let ledger = ledger::numbered(&entries);
+            CallToolResult::success(vec![ContentBlock::text(format!("{note}{ledger}"))])
         }
         Err(e) => CallToolResult::error(vec![ContentBlock::text(e.message)]),
     }
@@ -118,12 +126,21 @@ impl Loops {
         }
     }
 
-    /// The ledger of `session`, the server's own when none is named.
+    /// The ledger of `session`, the server's own when none is named. A
+    /// session served in another terminal until now, a background job
+    /// whose viewer left or changed, leaves that one first.
     fn ledger(&self, session: Option<String>) -> Result<Store, Error> {
         let store = (self.open)(session)?;
         if let Ok(mut served) = self.served.lock()
             && !served.contains(&store)
         {
+            served.retain(|old| {
+                let moved = old.moved_to(&store);
+                if moved {
+                    let _ = old.leave();
+                }
+                !moved
+            });
             served.push(store.clone());
         }
         Ok(store)
@@ -184,21 +201,28 @@ impl Loops {
 
     #[tool(
         name = "done",
-        description = "Close open loops once answered, done or dropped, each by its number in `list` or by text found in it. Returns the ledger."
+        description = "Close open loops once answered, done or dropped, each by its number in `list` or by text found in it. Returns the ledger, after a line for each that matched no open loop."
     )]
     async fn done(
         &self,
         Parameters(DoneArgs { items }): Parameters<DoneArgs>,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, McpError> {
-        Ok(reply(self.store(&context).and_then(|store| {
+        let mut missed = Vec::new();
+        let result = self.store(&context).and_then(|store| {
             let entries = store.load()?;
-            let left = ledger::done(&entries, &items);
+            let left;
+            (left, missed) = ledger::done(&entries, &items);
             if left != entries {
                 store.save(&left)?;
             }
             Ok(left)
-        })))
+        });
+        let note: String = missed
+            .iter()
+            .map(|token| format!("No open loop matches {token:?}.\n"))
+            .collect();
+        Ok(reply_after(&note, result))
     }
 
     #[tool(
@@ -208,7 +232,7 @@ impl Loops {
     async fn clear(&self, context: RequestContext<RoleServer>) -> Result<CallToolResult, McpError> {
         Ok(reply(
             self.store(&context)
-                .and_then(|store| store.save(&[]))
+                .and_then(|store| store.clear())
                 .map(|()| Vec::new()),
         ))
     }
