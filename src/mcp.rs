@@ -43,7 +43,7 @@ When a turn calls for recording something, that comes first, on its own: if thes
 - Leave out work already in hand (a running job, another agent on it, your next step once it reports) until it has been going for more than two hours; then record it once.
 - Leave out waits on a third party, however long (a support ticket, an email reply, a vendor's or partner's approval): nobody here can act on them yet.
 - Close an item with `done` once it's answered, done, or the user says to drop it. Close or update a background job's item in the turn its result lands.
-- A loop the user names, or one you finish, that `list` doesn't show is on their tab from elsewhere, out of `done`'s reach: close it there yourself in a shell, `loops --terminal \"$HC_TERMINAL_ID\" done '<a few plain words of it>'`, rather than asking them to dismiss it. In a background job (`$CLAUDE_JOB_DIR` is set) that variable names another tab: use the id from `hc ls` whose `loops --terminal <id> list` shows the loop.
+- A loop the user names, or one you finish, that `list` doesn't show is on their tab from elsewhere: close it there yourself in a shell, `loops --terminal \"$HC_TERMINAL_ID\" done '<a few plain words of it>'`, rather than asking them to dismiss it. In a background job (`$CLAUDE_JOB_DIR` is set) that variable names another tab: use the id from `hc ls` whose `loops --terminal <id> list` shows the loop.
 - Carry open items through compaction summaries and handoffs.";
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
