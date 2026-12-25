@@ -72,10 +72,37 @@ fi
 "#;
 
 /// `agy plugin`, copying a plugin into its own folder as the real one
-/// does, enabled.
+/// does, enabled, and `agy mcp`, printing what agy 1.6.4 does but keeping
+/// its servers a line each: name, status, command.
 const AGY: &str = r#"
 plugins=$HOME/.gemini/config/plugins
+servers=$HOME/.gemini/config/mcp_servers
 case "$1 $2" in
+  "mcp list")
+    if [ -s "$servers" ]; then
+      echo "NAME   TYPE   STATUS    COMMAND/URL"
+      while read -r name status command; do
+        printf '%-5s  stdio  %-8s  %s\n' "$name" "$status" "$command"
+      done <"$servers"
+    else
+      echo "No MCP servers configured."
+    fi
+    ;;
+  "mcp add")
+    shift 2
+    name=$1
+    shift
+    mkdir -p "$HOME/.gemini/config"
+    touch "$servers"
+    kept=$(grep -v "^$name " "$servers")
+    { [ -z "$kept" ] || echo "$kept"; echo "$name enabled $*"; } >"$servers"
+    echo "Added MCP server \"$name\" (stdio)"
+    ;;
+  "mcp enable")
+    changed=$(sed "s/^$3 disabled /$3 enabled /" "$servers")
+    echo "$changed" >"$servers"
+    echo "Enabled MCP server \"$3\""
+    ;;
   "plugin list")
     if [ -d "$plugins/loops" ]; then
       enabled=false
@@ -178,6 +205,27 @@ impl Env {
         self.home().join(".gemini/config/plugins/loops")
     }
 
+    fn agy_servers(&self) -> PathBuf {
+        self.home().join(".gemini/config/mcp_servers")
+    }
+
+    /// Antigravity with the plugin as it was when it brought the server,
+    /// installed and enabled, and `servers` of its own.
+    fn with_old_agy_plugin(servers: &str) -> Env {
+        let env = Env::with(&["agy"]);
+        fs::create_dir_all(env.agy_plugin().join("rules")).unwrap();
+        for (name, text) in [
+            ("plugin.json", "{\"version\":\"0.0.1\"}"),
+            ("mcp_config.json", "{\"mcpServers\":{}}"),
+            ("rules/AGENTS.md", "read the loops_loops server's\n"),
+        ] {
+            fs::write(env.agy_plugin().join(name), text).unwrap();
+        }
+        fs::write(env.agy_plugin().with_file_name(".loops-enabled"), "").unwrap();
+        fs::write(env.agy_servers(), servers).unwrap();
+        env
+    }
+
     fn herdr_home(&self) -> PathBuf {
         self.home().join(".config/herdr-app")
     }
@@ -257,7 +305,18 @@ fn snapshot(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 
 const HERDR_SET_UP: &str = r#"Herdr: set up; open it once on each layout you use: herdr-app do mod.open '{"name":"loops"}'"#;
 
+/// The server as `loops setup` registers it, in the mock's file.
+const AGY_SERVER: &str = "loops enabled loops mcp\n";
+
+fn agy_servers(env: &Env) -> String {
+    fs::read_to_string(env.agy_servers()).unwrap()
+}
+
 fn assert_agy_installed(env: &Env) {
+    assert!(
+        !env.agy_plugin().join("mcp_config.json").exists(),
+        "the plugin brings a server of its own"
+    );
     for (name, _) in AGY_FILES {
         assert_eq!(
             fs::read(env.agy_plugin().join(name)).unwrap(),
@@ -324,10 +383,14 @@ fn sets_up_each_agent_found_and_herdr() {
     assert_eq!(fs::read_to_string(env.codex_config()).unwrap(), CODEX_TABLE);
     assert_agy_installed(&env);
     let agy = env.calls("agy");
-    assert_eq!(agy.len(), 3, "{agy:?}");
-    assert_eq!(agy[0], "plugin list --json");
-    assert!(agy[1].starts_with("plugin install "), "{agy:?}");
-    assert_eq!(agy[2], "plugin enable loops");
+    assert_eq!(agy.len(), 5, "{agy:?}");
+    assert_eq!(
+        agy[..3],
+        ["plugin list --json", "mcp list", "mcp add loops loops mcp"]
+    );
+    assert!(agy[3].starts_with("plugin install "), "{agy:?}");
+    assert_eq!(agy[4], "plugin enable loops");
+    assert_eq!(agy_servers(&env), AGY_SERVER);
     assert!(
         snapshot(&env.path("tmp")).is_empty(),
         "left the plugin it installed from behind"
@@ -360,8 +423,8 @@ fn a_second_run_changes_nothing() {
         "Claude Code: already set up\nCodex: already set up\nAntigravity: already set up\nHerdr: already set up\n"
     );
     assert_eq!(snapshot(&env.home()), before);
-    // A list each from agy and codex, and no check.
-    assert_eq!(calls(&env), [called[0] + 1, called[1] + 1, called[2]]);
+    // agy's two lists, codex's one, and no check.
+    assert_eq!(calls(&env), [called[0] + 2, called[1] + 1, called[2]]);
 }
 
 #[test]
@@ -488,7 +551,75 @@ fn antigravity_enables_a_disabled_plugin_without_reinstalling_it() {
     fs::remove_file(env.agy_plugin().with_file_name(".loops-enabled")).unwrap();
     assert!(env.ok().contains("Antigravity: set up\n"));
     let agy = env.calls("agy");
-    assert_eq!(agy[3..], ["plugin list --json", "plugin enable loops"]);
+    assert_eq!(
+        agy[5..],
+        ["plugin list --json", "mcp list", "plugin enable loops"]
+    );
+}
+
+#[test]
+fn antigravity_leaves_a_loops_server_it_has_alone() {
+    let env = Env::with(&["agy"]);
+    env.ok();
+    let custom = "loops enabled /opt/loops mcp\n";
+    fs::write(env.agy_servers(), custom).unwrap();
+    assert!(env.ok().contains("Antigravity: already set up\n"));
+    refresh(&env);
+    assert_eq!(agy_servers(&env), custom);
+}
+
+#[test]
+fn antigravity_enables_a_disabled_server_as_it_is() {
+    let env = Env::with(&["agy"]);
+    env.ok();
+    fs::write(env.agy_servers(), "loops disabled /opt/loops mcp\n").unwrap();
+    let called = env.calls("agy").len();
+    assert!(env.ok().contains("Antigravity: set up\n"));
+    assert_eq!(agy_servers(&env), "loops enabled /opt/loops mcp\n");
+    assert_eq!(
+        env.calls("agy")[called..],
+        ["plugin list --json", "mcp list", "mcp enable loops"]
+    );
+}
+
+#[test]
+fn antigravity_goes_by_the_server_s_whole_name() {
+    let env = Env::with(&["agy"]);
+    let others = "loops_loops disabled\nother enabled loops mcp\n";
+    fs::create_dir_all(env.agy_servers().parent().unwrap()).unwrap();
+    fs::write(env.agy_servers(), others).unwrap();
+    assert!(env.ok().contains("Antigravity: set up\n"));
+    assert_eq!(agy_servers(&env), format!("{others}{AGY_SERVER}"));
+}
+
+#[test]
+fn antigravity_moves_the_server_out_of_an_old_plugin() {
+    for refreshing in [false, true] {
+        let env = Env::with_old_agy_plugin("");
+        if refreshing {
+            refresh(&env);
+        } else {
+            assert!(env.ok().contains("Antigravity: set up\n"));
+        }
+        assert_agy_installed(&env);
+        assert_eq!(agy_servers(&env), AGY_SERVER);
+    }
+}
+
+#[test]
+fn antigravity_replaces_a_plugin_for_a_leftover_server_config_alone() {
+    for refreshing in [false, true] {
+        let env = Env::with(&["agy"]);
+        env.ok();
+        fs::write(env.agy_plugin().join("mcp_config.json"), "{}").unwrap();
+        if refreshing {
+            refresh(&env);
+        } else {
+            assert!(env.ok().contains("Antigravity: set up\n"));
+        }
+        assert_agy_installed(&env);
+        assert_eq!(agy_servers(&env), AGY_SERVER);
+    }
 }
 
 #[test]
@@ -577,9 +708,10 @@ fn a_refresh_updates_the_installed_mod_and_plugin() {
     let [claude, codex, agy, herdr] = calls(&env);
     assert_eq!([&claude, &codex], [&before[0], &before[1]]);
     let agy = &agy[before[2].len()..];
-    assert_eq!(agy.len(), 3, "{agy:?}");
-    assert_eq!(agy[0], "plugin list --json");
-    assert!(agy[1].starts_with("plugin install "), "{agy:?}");
+    assert_eq!(agy.len(), 4, "{agy:?}");
+    assert_eq!(agy[..2], ["plugin list --json", "mcp list"]);
+    assert!(agy[2].starts_with("plugin install "), "{agy:?}");
+    assert_eq!(agy[3], "plugin enable loops");
     assert_eq!(
         herdr[before[3].len()..],
         [format!("check {}", env.mod_dir().display())]
@@ -592,11 +724,21 @@ fn a_refresh_updates_the_installed_mod_and_plugin() {
 }
 
 #[test]
+fn a_refresh_leaves_a_disabled_server_off() {
+    let disabled = "loops disabled loops mcp\n";
+    let env = Env::with_old_agy_plugin(disabled);
+    refresh(&env);
+    assert_agy_installed(&env);
+    assert_eq!(agy_servers(&env), disabled);
+}
+
+#[test]
 fn a_refresh_leaves_a_disabled_plugin_and_a_linked_mod_alone() {
     let env = Env::with(&["agy", "herdr-app"]);
     env.ok();
     fs::remove_file(env.agy_plugin().with_file_name(".loops-enabled")).unwrap();
     fs::write(env.agy_plugin().join("plugin.json"), "an older plugin").unwrap();
+    fs::remove_file(env.agy_servers()).unwrap();
     let checkout = env.path("checkout");
     fs::create_dir_all(&checkout).unwrap();
     fs::write(checkout.join("main.js"), "the checkout's").unwrap();
@@ -610,6 +752,7 @@ fn a_refresh_leaves_a_disabled_plugin_and_a_linked_mod_alone() {
         "an older plugin"
     );
     assert!(!env.agy_plugin().with_file_name(".loops-enabled").exists());
+    assert!(!env.agy_servers().exists());
     assert_eq!(env.calls("agy")[agy..], ["plugin list --json"]);
     assert_eq!(fs::read_link(env.mod_dir()).unwrap(), checkout);
     assert_eq!(

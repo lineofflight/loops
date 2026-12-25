@@ -52,7 +52,7 @@ env_vars = ["HC_TERMINAL_ID"]
 default_tools_approval_mode = "approve"
 ```
 
-Antigravity, from a clone of this repository (see [the plugin's README](integrations/agy/README.md)): `agy plugin install ./integrations/agy`, then `agy plugin enable loops`.
+Antigravity, from a clone of this repository (see [the plugin's README](integrations/agy/README.md)): `agy mcp add loops loops mcp`, then `agy plugin install ./integrations/agy` and `agy plugin enable loops`.
 
 ## Herdr
 
