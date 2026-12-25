@@ -208,6 +208,20 @@ HISTORIES = {
     "tab-loop": [
         ("user", "Rotate the staging API key and update the deploy secret."),
         (
+            "call",
+            "Bash",
+            {"command": "bin/rotate-key staging"},
+            "Issued key_8d41 for staging\n"
+            "Deploy secret STAGING_API_KEY updated\n"
+            "Revoked key_2f07",
+        ),
+        (
+            "call",
+            "Bash",
+            {"command": "bin/deploy staging"},
+            "Deployed 4c1e9a2 to staging: healthy",
+        ),
+        (
             "assistant",
             "Done: the staging API key is rotated, the deploy secret holds "
             "the new one and the old key is revoked. A staging deploy went "
